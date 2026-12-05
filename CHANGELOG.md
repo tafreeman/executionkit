@@ -16,7 +16,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   documented error when more than one sample failed the same way at once (for
   example several samples exceeding `max_cost`), so
   `except BudgetExhaustedError` missed it. They now raise that error, with the
-  group as `__cause__`. Mixed failure types still raise the `ExceptionGroup`.
+  group as `__cause__`.
+- `consensus`, `map_reduce` and `Workflow.run` now raise `BudgetExhaustedError`
+  whenever any of the failures in a concurrent batch is a budget error, even
+  when a sibling task failed for another reason in the same instant, and
+  `Workflow.run` also raises the shared type when several parallel steps fail
+  alike. The group stays as `__cause__`. Only failures that are all different
+  and include no budget error still surface as an `ExceptionGroup`, so
+  `except*` is no longer needed to catch running out of budget.
 
 ### Changed
 
