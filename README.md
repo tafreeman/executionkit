@@ -2,7 +2,7 @@
 
 # ExecutionKit
 
-**Async Python functions for repeatable LLM call patterns, tool loops, and small execution workflows.**
+**A small Python library that runs common LLM call patterns for you, with limits on cost, retries, and tool use.**
 
 [![Python 3.11-3.13](https://img.shields.io/badge/python-3.11--3.13-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -12,43 +12,129 @@
 
 </div>
 
-ExecutionKit sits between a raw chat-completions call and a workflow runtime. It
-provides bounded functions for common call patterns, plus small helpers for
-cost tracking, retries, approvals, routing, checkpoints, tracing, and
-evaluation.
+## What it is
 
-Use it when your application already owns the surrounding service and needs a
-few well-defined LLM execution functions. Do not use it as a retrieval system,
-long-running scheduler, provider gateway, or multi-agent runtime. See
-[Scope](#scope) for the boundary.
+ExecutionKit is a Python package. It wraps calls to a large language model
+(LLM) in a few ready-made patterns, such as "ask three times and take the
+most common answer" or "let the model call my tools until it has an answer".
 
-The base install supports Python 3.11 through 3.13 and has no required
-third-party runtime dependencies.
+Each pattern has hard limits. You can cap the number of calls, the tokens
+spent, the number of loop rounds, and how long a tool may run. Every pattern
+returns the answer together with what it cost.
 
-## Release status
+The base package uses only the Python standard library. It installs no other
+packages.
 
-`python -m pip install executionkit` currently installs **0.4.0** (released
-2026-09-23), which includes the Claude Agent SDK transport and the two
-`RetryConfig`/`react_loop()` behavior changes described below. The full,
-commit-traceable list is the `[0.4.0]` section of
-[CHANGELOG.md](CHANGELOG.md#040---2026-09-23).
+## Who it is for
 
-## Install
+Use ExecutionKit if:
+
+- you write Python code that calls an LLM, and
+- you want a tested version of a common call pattern instead of writing the
+  loop yourself, and
+- your app already owns everything around the call (web server, database,
+  job queue).
+
+It is not a good fit if you need retrieval or vector search, a long-running
+job scheduler, a gateway that speaks every provider's native API, or a system
+where several agents hand work to each other. See
+[Limitations](#limitations-and-known-gaps).
+
+## Key terms
+
+- **LLM**: large language model, such as GPT or Claude.
+- **OpenAI-compatible endpoint**: any server that accepts the same
+  `POST /chat/completions` request as OpenAI. Ollama, vLLM, llama.cpp, Groq,
+  Together AI, and GitHub Models all offer one.
+- **Async**: Python code written with `async` and `await`. ExecutionKit's main
+  functions are async. Each pattern also has a plain (synchronous) version.
+- **Token**: the unit LLM providers use to measure and bill text.
+- **Tool**: a Python function you let the model ask to run, such as "look up
+  order status".
+- **MCP**: Model Context Protocol, a standard way for AI apps to call tools
+  on a separate server.
+
+## What it does
+
+Six call patterns:
+
+| Function | What it does |
+|---|---|
+| [`consensus()`](https://tafreeman.github.io/executionkit/patterns/consensus/) | Asks the same question several times and returns the most common answer, with an agreement score. |
+| [`refine_loop()`](https://tafreeman.github.io/executionkit/patterns/iterative-refinement/) | Writes an answer, scores it, and revises it until it reaches a target score or a round limit. |
+| [`react_loop()`](https://tafreeman.github.io/executionkit/patterns/react-loop/) | Lets the model call tools you register, in a loop with limits, until it gives a final answer. ("ReAct" means reason, then act.) |
+| [`structured()`](https://tafreeman.github.io/executionkit/patterns/structured/) | Gets JSON from the model, checks it with your validator, and asks the model to fix it if it fails. |
+| [`pipe()`](https://tafreeman.github.io/executionkit/patterns/pipe/) | Feeds one pattern's result into the next and shares one budget across all of them. |
+| [`map_reduce()`](https://tafreeman.github.io/executionkit/patterns/map-reduce/) | Runs one prompt over many inputs at the same time, then combines the results in one final call. |
+
+Helpers you can use with the patterns:
+
+| Need | Use |
+|---|---|
+| Call an OpenAI-compatible endpoint | `Provider` |
+| Plug in your own client | Any object that matches the `LLMProvider` protocol (no base class needed) |
+| Keep running totals and a chat history | `Kit` |
+| Retry failed calls | `RetryConfig` |
+| Limit request rate | `TokenBucket` |
+| Track and estimate cost | `TokenUsage`, `CostTracker`, `estimate_cost()` |
+| Pick a provider per request | `Router`, `RouteRule` |
+| Run steps in dependency order, with save and resume | `Workflow`, `Step`, `WorkflowCheckpoint` |
+| Run steps in a fixed order | `Plan`, `PlanStep` |
+| Require approval before a tool or step runs | `ApprovalGate` |
+| Record what happened during a run | `TraceEvent`, `TraceCallback`, `TraceCollector` |
+| Test prompts and patterns repeatably | `EvalCase`, `run_eval_suite()`, `ConversationScript` |
+| Test without a network | `MockProvider` |
+
+The full list of public names is in the
+[API index](https://tafreeman.github.io/executionkit/api/).
+
+## Quick start
+
+### 1. Install
+
+You need Python 3.11 or newer. CI tests Python 3.11, 3.12, and 3.13 on Linux
+and Windows.
 
 ```bash
 python -m pip install executionkit
 ```
 
-Optional extras add only the feature you request:
+This installs the latest release from PyPI, which is **0.4.0** (released
+2026-09-23). The `main` branch on GitHub can be ahead of that release. See
+[Project status](#project-status).
+
+Check the install:
 
 ```bash
-python -m pip install "executionkit[httpx]"       # pooled HTTP connections
-python -m pip install "executionkit[jsonschema]"  # full tool-argument validation
-python -m pip install "executionkit[otel]"        # OpenTelemetry API integration
-python -m pip install "executionkit[claude]"      # Claude Agent SDK transport
+python -c "import executionkit; print(executionkit.__version__)"
 ```
 
-## First call
+### 2. Try it without an API key
+
+`MockProvider` returns canned answers, so this runs with no network:
+
+```python
+from executionkit import MockProvider, consensus_sync
+
+provider = MockProvider(responses=["FR"])
+result = consensus_sync(provider, "Return only the ISO country code for France.", num_samples=3)
+
+print(result.value)
+print(result.score)
+print(result.cost)
+```
+
+Output:
+
+```text
+FR
+1.0
+TokenUsage(input_tokens=0, output_tokens=0, llm_calls=3)
+```
+
+### 3. Call a real model
+
+Set `OPENAI_API_KEY` and `OPENAI_MODEL` first. Then:
 
 ```python
 import asyncio
@@ -76,7 +162,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Expected output (token counts depend on the endpoint; the shape does not):
+Expected output. Token counts depend on the model:
 
 ```text
 FR
@@ -84,150 +170,222 @@ FR
 TokenUsage(input_tokens=..., output_tokens=..., llm_calls=3)
 ```
 
-`result.cost.llm_calls` counts dispatched HTTP attempts, including retries.
-For example, three samples cost three calls only when none of the samples is
-retried.
-
-See the [quick start](https://tafreeman.github.io/executionkit/getting-started/quickstart/)
-for local-provider setup, synchronous wrappers, and the other patterns.
-
-## Patterns
-
-| Function | Use it for |
-|---|---|
-| [`consensus()`](https://tafreeman.github.io/executionkit/patterns/consensus/) | Run several independent calls and measure exact-answer agreement. |
-| [`refine_loop()`](https://tafreeman.github.io/executionkit/patterns/iterative-refinement/) | Generate, score, and revise until a score target or iteration limit is reached. |
-| [`react_loop()`](https://tafreeman.github.io/executionkit/patterns/react-loop/) | Let a model request registered async tools inside a bounded loop. |
-| [`structured()`](https://tafreeman.github.io/executionkit/patterns/structured/) | Parse a JSON object or array, validate it, and request repairs when needed. |
-| [`pipe()`](https://tafreeman.github.io/executionkit/patterns/pipe/) | Pass one pattern result into the next and keep one shared budget. |
-| [`map_reduce()`](https://tafreeman.github.io/executionkit/patterns/map-reduce/) | Process independent inputs concurrently, then combine the mapped results. |
-
-Async functions are the primary API. Matching `_sync` wrappers are available
-for all six patterns in code that does not already run an event loop.
-
-Every pattern returns `PatternResult`:
+To use a local model with Ollama instead, change only the provider. No API key
+is needed:
 
 ```python
-result.value       # pattern output
-result.score       # optional pattern-specific score
-result.cost        # TokenUsage(input_tokens, output_tokens, llm_calls)
-result.metadata    # read-only pattern-specific metadata
+provider = Provider(base_url="http://localhost:11434/v1", model="llama3.2")
 ```
 
-## Execution helpers
+More runnable scripts are in [`examples/`](examples/). The
+[quick start guide](https://tafreeman.github.io/executionkit/getting-started/quickstart/)
+walks through the other patterns.
 
-| Area | Public API |
-|---|---|
-| Provider access | `Provider`, `LLMProvider`, `ToolCallingProvider`, `StreamingProvider` |
-| Session state | `Kit` |
-| Retry and rate control | `RetryConfig`, `TokenBucket` |
-| Cost accounting | `TokenUsage`, `CostTracker`, `estimate_cost()` |
-| Routing | `Router`, `RouteRule` |
-| Dependency-ordered work | `Workflow`, `Step`, `WorkflowCheckpoint` |
-| Ordered plans | `Plan`, `PlanStep` |
-| Approval | `ApprovalGate`, `ApprovalRequest`, `ApprovalDecision` |
-| Tracing | `TraceEvent`, `TraceCallback` |
-| Evaluation | `EvalCase`, `EvalReport`, `ConversationScript`, `run_eval_suite()` |
+## Usage
 
-These helpers run inside one process. They do not provide durable scheduling,
-distributed coordination, or multi-agent handoff.
+### What every pattern returns
 
-**Versioned retry guidance.** `RetryConfig.max_retries` means something
-different depending on which version you run:
-
-| You have | `max_retries` means | A failing call with `max_retries=3` makes |
-|---|---|---|
-| **0.3.0 and earlier** | The total number of attempts, retries included | 3 attempts |
-| **0.4.0** (`pip install executionkit` today) | Retries *after* the initial call | 4 attempts (1 + 3) |
-
-The 0.4.0 behavior also makes `RetryConfig` agree with `structured()`'s
-own `max_retries`, which has always run `1 + max_retries` attempts, and it
-rejects a negative `max_retries` with `ValueError` instead of silently making
-zero attempts. To keep 0.3.0's call count exactly when you upgrade, decrement
-existing `max_retries` values by one (`max_retries=N` → `max_retries=N-1`);
-`max_retries=0` is unchanged either way — always a single attempt, no
-retries. See the `[0.4.0]` section of [CHANGELOG.md](CHANGELOG.md#040---2026-09-23)
-for the full migration note, including a `max_cost` budget edge case.
-
-## Provider contract
-
-`Provider` sends bearer-authenticated requests to an OpenAI-compatible
-`/chat/completions` endpoint. Set `base_url`, `api_key`, and `model` for the
-endpoint you use:
+Every pattern returns a `PatternResult`:
 
 ```python
-provider = Provider(
-    base_url="http://localhost:11434/v1",
-    model="your-local-model",
+result.value     # the answer
+result.score     # a score, if the pattern makes one (for example, agreement ratio)
+result.cost      # TokenUsage(input_tokens, output_tokens, llm_calls)
+result.metadata  # read-only extra details; each pattern page lists its keys
+```
+
+`llm_calls` counts every request sent, including retries. Three samples cost
+three calls only if none of them was retried.
+
+### Async and sync
+
+The main functions are async: `await consensus(...)`. Each pattern also has a
+`_sync` version, such as `consensus_sync()` and `map_reduce_sync()`, for
+plain scripts. The `_sync` versions raise `RuntimeError` if an event loop is
+already running, for example inside Jupyter or an async web handler. Use
+`await` there.
+
+### Set limits
+
+Pass `max_cost` to stop a pattern before it goes over budget:
+
+```python
+from executionkit import TokenUsage
+
+result = await consensus(
+    provider,
+    "Is 7 prime? Answer yes or no.",
+    num_samples=5,
+    max_cost=TokenUsage(input_tokens=2000, output_tokens=500, llm_calls=5),
 )
 ```
 
-You can also pass any object that implements the `LLMProvider` protocol. A
-custom adapter does not need to inherit from an ExecutionKit class.
+If the next call would go over the budget, the pattern raises
+`BudgetExhaustedError` instead of sending it. See
+[Limitations](#limitations-and-known-gaps) for what happens when several
+calls hit the budget at once.
 
-Provider compatibility varies by endpoint and model. In particular, tool
-calling and streaming work only when the endpoint returns the corresponding
-OpenAI-format fields. The [provider guide](https://tafreeman.github.io/executionkit/getting-started/providers/)
-lists the exact contract and current endpoint examples.
+### Retries
 
-## Tool execution boundary
+By default, a failed call is retried up to 3 more times (4 attempts in all),
+with a random, growing wait between tries. Rate-limit errors (HTTP 429),
+server errors (5xx), and network errors are retried. Client errors such as
+400, 401, 403, and 404 are not. Pass `retry=RetryConfig(...)` to change this.
 
-`react_loop()` executes only the `Tool` objects registered by the caller. The
-loop applies these controls before and around each tool call:
+`RetryConfig.max_retries` changed meaning in 0.4.0:
 
-- tool names must be unique — enforced with a `ValueError` before the first
-  provider call **(0.4.0+; on 0.3.0 and earlier a duplicate name silently
-  shadows the earlier tool instead of raising)**;
-- arguments are checked against a dependency-free JSON Schema subset;
-- schemas outside that subset fail closed unless the `jsonschema` extra is
-  installed;
-- each tool has a timeout;
-- calls per round, rounds per run, and observation length are bounded;
-- an optional `ApprovalGate` can reject a call before its body runs; and
-- tool exceptions become bounded observations containing the exception type,
-  not the exception message or traceback.
+| Version | `max_retries=3` means |
+|---|---|
+| 0.3.0 and earlier | 3 attempts in total |
+| 0.4.0 and later | 1 first try + 3 retries = 4 attempts |
 
-This protects the model-to-tool boundary. It does not isolate the Python code
-inside a tool. Run untrusted tool implementations in a separate process or
-container owned by your application.
+To keep the old number of calls after upgrading, subtract one from each
+`max_retries` value. `max_retries=0` still means one attempt. A negative value
+now raises `ValueError`. Details are in the
+[0.4.0 changelog](CHANGELOG.md#040---2026-09-23).
 
-## MCP and batch integrations
+### Tools in `react_loop()`
 
-`python -m executionkit.mcp` starts a standard-library-only MCP server over
-stdio. It exposes `consensus` and a `react_loop` limited to the package's fixed
-demo tools. It does not expose arbitrary caller-defined Python functions.
+`react_loop()` only runs the `Tool` objects you pass in. Around each tool
+call it:
 
-`AnthropicBatchClient`, `consensus_batch()`, and `map_batch()` use Anthropic's
-Message Batches API for offline fan-out jobs. This integration is
-Anthropic-specific and separate from the OpenAI-compatible `Provider`.
+- rejects two tools with the same name, before the first model call (0.4.0
+  and later);
+- checks the model's arguments against the tool's JSON Schema (a standard
+  format for describing JSON). A built-in checker covers a common subset.
+  Schemas outside that subset are rejected unless you install the
+  `jsonschema` extra;
+- applies a timeout to each tool;
+- caps calls per round, rounds per run, and the length of each tool result;
+- asks an optional `ApprovalGate` before the tool runs; and
+- turns a tool's exception into a short message that names only the error
+  type, not the error text or stack trace.
 
-Read the [MCP guide](https://tafreeman.github.io/executionkit/integrations/mcp/)
-and [Message Batches guide](https://tafreeman.github.io/executionkit/integrations/message-batches/)
-before using either integration.
+These checks guard the line between the model and your tools. They do not
+sandbox your tool's own code. Run untrusted tool code in a separate process
+or container.
 
-## Scope
+### Providers
 
-ExecutionKit intentionally does not provide:
+`Provider` sends `POST {base_url}/chat/completions` with a bearer token. You
+set `base_url`, `model`, and, if needed, `api_key`. Other settings and their
+defaults:
 
-- retrieval, embeddings, or vector storage;
-- persistent or distributed workflow scheduling;
-- dashboards or spend-management services;
-- native adapters for every model provider; or
-- multi-agent coordination.
+| Setting | Default |
+|---|---|
+| `api_key` | `""` (no auth header is sent) |
+| `default_temperature` | `0.7` |
+| `default_max_tokens` | `4096` |
+| `timeout` | `120.0` seconds |
 
-The companion
-[agentic-runtime-platform](https://github.com/tafreeman/agentic-runtime-platform)
-owns the higher-level runtime concerns. ExecutionKit remains usable on its own.
+`base_url` must start with `http://` or `https://`. Tool calling and streaming
+work only if the endpoint returns the matching OpenAI-format fields. The
+[provider guide](https://tafreeman.github.io/executionkit/getting-started/providers/)
+has setup for OpenAI, Ollama, vLLM, llama.cpp, GitHub Models, Together AI,
+and Groq, and shows how to write your own provider.
 
-## Documentation
+## Optional extras
+
+The base install needs nothing else. Add an extra only for the feature you
+need:
+
+```bash
+python -m pip install "executionkit[httpx]"       # faster HTTP with connection reuse
+python -m pip install "executionkit[jsonschema]"  # full JSON Schema checks for tool arguments
+python -m pip install "executionkit[otel]"        # OpenTelemetry tracing spans
+python -m pip install "executionkit[claude]"      # Claude through a Claude subscription sign-in
+```
+
+When `httpx` is installed, `Provider` uses it automatically. Otherwise it uses
+the standard library's `urllib`.
+
+## How it fits with other tools
+
+- **MCP server.** `python -m executionkit.mcp` starts an MCP server over
+  stdio (standard input and output). It uses only the standard library. It
+  offers two tools: `consensus`, and a `react_loop` that can use only two
+  built-in demo tools (a calculator and an echo). MCP clients cannot register
+  their own Python functions. Set `EXECUTIONKIT_BASE_URL` and
+  `EXECUTIONKIT_MODEL` (and `EXECUTIONKIT_API_KEY` if needed) before starting
+  it. See the [MCP guide](https://tafreeman.github.io/executionkit/integrations/mcp/).
+- **Anthropic Message Batches.** `AnthropicBatchClient`, `consensus_batch()`,
+  and `map_batch()` send many requests as one offline batch job through
+  Anthropic's own API. This needs an Anthropic API key and is separate from
+  `Provider`. See the
+  [Message Batches guide](https://tafreeman.github.io/executionkit/integrations/message-batches/).
+- **Claude Agent SDK.** `ClaudeAgentProvider` (from the `claude` extra) reaches
+  Claude through a Claude subscription sign-in instead of an API key. It also
+  needs the Claude Code CLI on your `PATH`. It does not support tool calling,
+  so `react_loop()` rejects it. See the
+  [Claude Agent SDK guide](https://tafreeman.github.io/executionkit/integrations/claude-agent-sdk/).
+- **OpenTelemetry.** With the `otel` extra, each model call made by
+  `Provider` is wrapped in an OpenTelemetry span. Your app picks the SDK and
+  exporter.
+- **Anthropic's live Messages API** is not OpenAI-compatible. To use it with
+  the patterns, go through an OpenAI-compatible gateway or write a small
+  `LLMProvider` adapter.
+- The companion project
+  [agentic-runtime-platform](https://github.com/tafreeman/agentic-runtime-platform)
+  covers higher-level runtime needs. ExecutionKit works on its own.
+
+## Limitations and known gaps
+
+- **Runs in one process.** No durable scheduling, no distributed workers, and
+  no multi-agent handoff.
+- **Not included:** retrieval, embeddings, vector storage, dashboards, spend
+  management, or native adapters for every provider.
+- **`consensus()` compares text, not meaning.** It only trims and collapses
+  spaces before comparing. "Paris" and "paris" count as different answers,
+  and so do "Paris" and "The capital is Paris".
+- **Scores are only as good as the scorer.** The default `refine_loop()`
+  scorer is another model call. Do not use it alone for high-stakes decisions.
+- **Valid JSON is not correct JSON.** `structured()` promises the data parsed
+  and passed your validator. It does not check facts.
+- **Token budgets trust the provider's token counts.**
+- **Streaming streams one model call.** `Kit.stream_consensus()` and
+  `Kit.stream_react_loop()` stream a single call. They do not run voting or
+  tools.
+- **Several failures at once raise an `ExceptionGroup`.** `consensus()`,
+  `map_reduce()`, and `Workflow` run calls at the same time. If exactly one
+  fails, you get that error (for example `BudgetExhaustedError`). If two or
+  more fail together, such as several samples hitting the budget at once, you
+  get a Python `ExceptionGroup` holding each error. Catch it with `except*`:
+
+  ```python
+  try:
+      result = await consensus(provider, prompt, num_samples=5, max_cost=budget)
+  except* BudgetExhaustedError:
+      ...  # handles one budget error or a group of them
+  ```
+
+## Project status
+
+- Version on PyPI: **0.4.0**, released 2026-09-23. Development status is
+  Alpha, so the API may still change between minor versions.
+- `main` may have changes that are not released yet. They are listed under
+  "Unreleased" in [CHANGELOG.md](CHANGELOG.md). The
+  [docs site](https://tafreeman.github.io/executionkit/) is built from
+  `main`, so it can describe changes that are not on PyPI yet.
+- To try `main` before a release:
+
+  ```bash
+  python -m pip install "git+https://github.com/tafreeman/executionkit.git"
+  ```
+
+- Test and coverage results are in
+  [CI](https://github.com/tafreeman/executionkit/actions/workflows/ci.yml).
+
+## More documentation
 
 - [Installation](https://tafreeman.github.io/executionkit/getting-started/installation/)
+- [Quick start](https://tafreeman.github.io/executionkit/getting-started/quickstart/)
 - [Provider setup](https://tafreeman.github.io/executionkit/getting-started/providers/)
-- [Pattern selection](https://tafreeman.github.io/executionkit/patterns/)
+- [Choosing a pattern](https://tafreeman.github.io/executionkit/patterns/)
 - [Execution controls](https://tafreeman.github.io/executionkit/guides/execution-controls/)
 - [Evaluation](https://tafreeman.github.io/executionkit/guides/evaluation/)
 - [API index](https://tafreeman.github.io/executionkit/api/)
 - [Architecture](https://tafreeman.github.io/executionkit/architecture/)
+- [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)
 
 ## Development
@@ -243,8 +401,10 @@ python -m pytest -q
 python -m mkdocs build --strict
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for platform-specific setup and the
-optional security checks.
+`scripts/check_doc_facts.py` checks that the docs match the code (public
+names, modules, pattern pages, and site navigation). See
+[CONTRIBUTING.md](CONTRIBUTING.md) for platform setup and optional security
+checks.
 
 ## License
 
