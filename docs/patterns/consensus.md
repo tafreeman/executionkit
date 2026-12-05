@@ -110,7 +110,7 @@ asyncio.run(main())
 |-----------|-------|
 | `ValueError` | `num_samples < 1`. |
 | `ConsensusFailedError` | `strategy="unanimous"` and responses differ. |
-| `BudgetExhaustedError` | `max_cost` exceeded mid-sample. |
+| `BudgetExhaustedError` | `max_cost` exceeded mid-sample. Raised as a plain exception even when several samples trip the budget at once; the `ExceptionGroup` is kept as `__cause__`. |
 | `RateLimitError` / `ProviderError` | Bubbled from `Provider.complete` after retry exhaustion. |
 
 ## Tips

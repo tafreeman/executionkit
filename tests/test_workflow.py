@@ -6,6 +6,9 @@ import json
 from types import MappingProxyType
 from typing import Any
 
+import pytest
+
+from executionkit.errors import BudgetExhaustedError
 from executionkit.types import PatternResult, TokenUsage
 from executionkit.workflow import Step, Workflow, WorkflowCheckpoint
 
@@ -640,3 +643,45 @@ async def test_resume_from_checkpoint_unaffected_by_collision_check() -> None:
     result = await workflow.run(resume_from=checkpoint)
 
     assert result.outputs["c"] == "c-ran"
+
+
+# ---------------------------------------------------------------------------
+# Several steps failing in the same wave raise the documented error
+# ---------------------------------------------------------------------------
+
+
+async def test_parallel_budget_failures_raise_budget_exhausted_error() -> None:
+    def over_budget(ctx: dict[str, Any]) -> str:
+        raise BudgetExhaustedError("step over budget")
+
+    workflow = Workflow([Step("a", over_budget), Step("b", over_budget)])
+
+    with pytest.raises(BudgetExhaustedError) as exc_info:
+        await workflow.run()
+    assert isinstance(exc_info.value.__cause__, ExceptionGroup)
+
+
+async def test_budget_error_beside_another_failure_still_surfaces() -> None:
+    def over_budget(ctx: dict[str, Any]) -> str:
+        raise BudgetExhaustedError("step over budget")
+
+    def broken(ctx: dict[str, Any]) -> str:
+        raise ValueError("unrelated")
+
+    workflow = Workflow([Step("a", broken), Step("b", over_budget)])
+
+    with pytest.raises(BudgetExhaustedError):
+        await workflow.run()
+
+
+async def test_mixed_non_budget_failures_keep_the_group() -> None:
+    def broken_value(ctx: dict[str, Any]) -> str:
+        raise ValueError("v")
+
+    def broken_type(ctx: dict[str, Any]) -> str:
+        raise TypeError("t")
+
+    workflow = Workflow([Step("a", broken_value), Step("b", broken_type)])
+
+    with pytest.raises(ExceptionGroup):
+        await workflow.run()

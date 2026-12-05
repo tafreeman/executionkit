@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Any, TypeAlias
 
 from executionkit.approval import ApprovalGate, ApprovalRequest
-from executionkit.engine.parallel import gather_strict
+from executionkit.engine.parallel import gather_strict, raise_pattern_error
 from executionkit.errors import ExecutionKitError
 from executionkit.observability import TraceCallback, TraceEvent, emit_trace
 from executionkit.types import PatternResult, TokenUsage
@@ -253,17 +253,24 @@ class Workflow:
             if not ready:
                 raise ExecutionKitError("Workflow dependencies could not be resolved")
 
-            results = await gather_strict(
-                [
-                    self._run_step(
-                        step,
-                        outputs,
-                        trace=trace,
-                        approval_gate=approval_gate,
-                    )
-                    for step in ready
-                ]
-            )
+            try:
+                results = await gather_strict(
+                    [
+                        self._run_step(
+                            step,
+                            outputs,
+                            trace=trace,
+                            approval_gate=approval_gate,
+                        )
+                        for step in ready
+                    ]
+                )
+            except ExceptionGroup as eg:
+                # Several ready steps failed in the same wave: raise the
+                # documented error (BudgetExhaustedError first) rather than
+                # the raw group.
+                raise_pattern_error(eg)
+                raise
             for step, output in zip(ready, results, strict=True):
                 if isinstance(output, PatternResult):
                     total_cost += output.cost

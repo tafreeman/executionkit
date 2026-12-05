@@ -132,7 +132,7 @@ result = await map_reduce(
 | Exception | Cause |
 |-----------|-------|
 | `ValueError` | `max_concurrency < 1`, `max_tokens < 1`, or missing template placeholder. |
-| `BudgetExhaustedError` | `max_cost` exceeded during map or reduce phase. |
+| `BudgetExhaustedError` | `max_cost` exceeded during map or reduce phase. Raised as a plain exception even when several map calls trip the budget at once; the `ExceptionGroup` is kept as `__cause__`. |
 | `RateLimitError` / `ProviderError` | Bubbled from `Provider.complete` after retry exhaustion. |
 
 ## Source

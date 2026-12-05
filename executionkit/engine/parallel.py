@@ -6,6 +6,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from executionkit._constants import DEFAULT_MAX_CONCURRENCY
+from executionkit.errors import BudgetExhaustedError
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -82,3 +83,40 @@ async def gather_strict(
         raise
 
     return results
+
+
+def raise_if_uniform(group: BaseExceptionGroup[Any]) -> None:
+    """Re-raise the first member of *group* if every member has the same type.
+
+    ``gather_strict`` raises an ``ExceptionGroup`` when more than one task
+    fails. When those failures are all the same error (typically several
+    samples hitting the same ``BudgetExhaustedError``), patterns documented
+    to raise that error should raise it, so ``except BudgetExhaustedError``
+    works. The original group is kept as ``__cause__``. Returns normally when
+    the members differ, so the caller can re-raise the group.
+    """
+    first = group.exceptions[0]
+    if all(type(exc) is type(first) for exc in group.exceptions):
+        raise first from group
+
+
+def raise_pattern_error(group: BaseExceptionGroup[Any]) -> None:
+    """Re-raise the error a pattern documents instead of a raw group.
+
+    Used by ``consensus``, ``map_reduce`` and ``Workflow.run`` around
+    ``gather_strict``. In order:
+
+    1. If any member is a :exc:`BudgetExhaustedError`, raise the first one.
+       Running out of budget is the documented outcome of those calls, and a
+       sibling task's unrelated failure in the same instant must not turn it
+       into an ``ExceptionGroup`` that ``except BudgetExhaustedError`` misses.
+    2. Otherwise defer to :func:`raise_if_uniform`.
+
+    The original group is kept as ``__cause__`` either way, so no failure is
+    lost. Returns normally when the members differ and none is a budget
+    error, so the caller can re-raise the group.
+    """
+    for exc in group.exceptions:
+        if isinstance(exc, BudgetExhaustedError):
+            raise exc from group
+    raise_if_uniform(group)
