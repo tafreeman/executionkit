@@ -6,7 +6,11 @@ import asyncio
 
 import pytest
 
-from executionkit.engine.parallel import gather_resilient, gather_strict
+from executionkit.engine.parallel import (
+    gather_resilient,
+    gather_strict,
+    raise_if_uniform,
+)
 
 # ---------------------------------------------------------------------------
 # Semaphore limit verification
@@ -228,3 +232,27 @@ class TestGatherStrictExceptionUnwrapping:
 
         results = await gather_strict([task(i) for i in range(5)])
         assert results == [0, 1, 2, 3, 4]
+
+
+# ---------------------------------------------------------------------------
+# raise_if_uniform: patterns raise their documented error, not a group
+# ---------------------------------------------------------------------------
+
+
+class TestRaiseIfUniform:
+    def test_same_type_raises_first_with_group_as_cause(self) -> None:
+        group = ExceptionGroup("x", [RuntimeError("a"), RuntimeError("b")])
+        with pytest.raises(RuntimeError, match="a") as exc_info:
+            raise_if_uniform(group)
+        assert exc_info.value.__cause__ is group
+
+    def test_mixed_types_returns_so_caller_reraises_group(self) -> None:
+        group = ExceptionGroup("x", [RuntimeError("a"), ValueError("b")])
+        assert raise_if_uniform(group) is None
+
+    def test_subclass_is_not_treated_as_uniform(self) -> None:
+        class _SubError(RuntimeError):
+            pass
+
+        group = ExceptionGroup("x", [RuntimeError("a"), _SubError("b")])
+        assert raise_if_uniform(group) is None

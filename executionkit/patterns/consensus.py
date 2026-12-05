@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
 from executionkit.engine.messages import user_message
-from executionkit.engine.parallel import gather_strict
+from executionkit.engine.parallel import gather_strict, raise_if_uniform
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.engine.voting import tally_votes
 from executionkit.patterns.base import checked_complete
@@ -102,7 +102,11 @@ async def consensus(
         for _ in range(num_samples)
     ]
 
-    responses = await gather_strict(coros, max_concurrency=max_concurrency)
+    try:
+        responses = await gather_strict(coros, max_concurrency=max_concurrency)
+    except ExceptionGroup as eg:
+        raise_if_uniform(eg)
+        raise
     contents = [r.content for r in responses]
 
     # Voting semantics live in engine/voting.py, shared verbatim with the

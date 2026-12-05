@@ -82,3 +82,18 @@ async def gather_strict(
         raise
 
     return results
+
+
+def raise_if_uniform(group: BaseExceptionGroup[Any]) -> None:
+    """Re-raise the first member of *group* if every member has the same type.
+
+    ``gather_strict`` raises an ``ExceptionGroup`` when more than one task
+    fails. When those failures are all the same error (typically several
+    samples hitting the same ``BudgetExhaustedError``), patterns documented
+    to raise that error should raise it, so ``except BudgetExhaustedError``
+    works. The original group is kept as ``__cause__``. Returns normally when
+    the members differ, so the caller can re-raise the group.
+    """
+    first = group.exceptions[0]
+    if all(type(exc) is type(first) for exc in group.exceptions):
+        raise first from group

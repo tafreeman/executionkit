@@ -12,6 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   nested input (a few thousand unclosed or closed `[`/`{` levels, e.g. from a
   runaway model response). It now raises `ValueError` like every other
   unparseable input.
+- `consensus` and `map_reduce` raised an `ExceptionGroup` instead of the
+  documented error when more than one sample failed the same way at once (for
+  example several samples exceeding `max_cost`), so
+  `except BudgetExhaustedError` missed it. They now raise that error, with the
+  group as `__cause__`. Mixed failure types still raise the `ExceptionGroup`.
 
 ### Changed
 

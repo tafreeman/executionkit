@@ -205,16 +205,13 @@ class TestConsensus:
     async def test_max_cost_budget_exhausted_after_first_sample(self) -> None:
         """Budget cap of one call raises BudgetExhaustedError after first sample.
 
-        gather_strict uses TaskGroup which may surface multiple simultaneous
-        BudgetExhaustedErrors as an ExceptionGroup when tasks 2 and 3 both
-        check the budget after task 1 exhausts it.
+        Several samples can trip the budget at once; consensus still raises a
+        plain BudgetExhaustedError (as documented) rather than an
+        ExceptionGroup, so ``except BudgetExhaustedError`` catches it.
         """
 
         provider = MockProvider(responses=["a", "b", "c"])
-        # Accept either a bare BudgetExhaustedError (single failure unwrapped
-        # by gather_strict) or an ExceptionGroup whose members are all
-        # BudgetExhaustedError (multiple simultaneous failures).
-        try:
+        with pytest.raises(BudgetExhaustedError):
             await consensus(
                 provider,
                 "q",
@@ -222,14 +219,6 @@ class TestConsensus:
                 max_cost=TokenUsage(llm_calls=1),
                 max_concurrency=1,
             )
-        except BudgetExhaustedError:
-            pass  # single exception unwrapped — expected
-        except ExceptionGroup as eg:
-            assert all(
-                isinstance(exc, BudgetExhaustedError) for exc in eg.exceptions
-            ), f"Unexpected exception types in group: {eg.exceptions}"
-        else:
-            pytest.fail("Expected BudgetExhaustedError but no exception was raised")
 
     async def test_parallel_budget_dispatches_only_reserved_call(self) -> None:
         """Concurrent consensus must not race past a one-call budget."""
@@ -245,7 +234,7 @@ class TestConsensus:
 
         provider = SlowProvider()
 
-        with pytest.raises((BudgetExhaustedError, ExceptionGroup)):
+        with pytest.raises(BudgetExhaustedError):
             await consensus(
                 provider,  # type: ignore[arg-type]
                 "q",
