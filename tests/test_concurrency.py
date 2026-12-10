@@ -6,7 +6,13 @@ import asyncio
 
 import pytest
 
-from executionkit.engine.parallel import gather_resilient, gather_strict
+from executionkit.engine.parallel import (
+    gather_resilient,
+    gather_strict,
+    raise_if_uniform,
+    raise_pattern_error,
+)
+from executionkit.errors import BudgetExhaustedError
 
 # ---------------------------------------------------------------------------
 # Semaphore limit verification
@@ -228,3 +234,46 @@ class TestGatherStrictExceptionUnwrapping:
 
         results = await gather_strict([task(i) for i in range(5)])
         assert results == [0, 1, 2, 3, 4]
+
+
+# ---------------------------------------------------------------------------
+# raise_if_uniform: patterns raise their documented error, not a group
+# ---------------------------------------------------------------------------
+
+
+class TestRaiseIfUniform:
+    def test_same_type_raises_first_with_group_as_cause(self) -> None:
+        group = ExceptionGroup("x", [RuntimeError("a"), RuntimeError("b")])
+        with pytest.raises(RuntimeError, match="a") as exc_info:
+            raise_if_uniform(group)
+        assert exc_info.value.__cause__ is group
+
+    def test_mixed_types_returns_so_caller_reraises_group(self) -> None:
+        group = ExceptionGroup("x", [RuntimeError("a"), ValueError("b")])
+        assert raise_if_uniform(group) is None
+
+    def test_subclass_is_not_treated_as_uniform(self) -> None:
+        class _SubError(RuntimeError):
+            pass
+
+        group = ExceptionGroup("x", [RuntimeError("a"), _SubError("b")])
+        assert raise_if_uniform(group) is None
+
+
+class TestRaisePatternError:
+    def test_budget_error_wins_over_an_unrelated_sibling_failure(self) -> None:
+        budget = BudgetExhaustedError("over budget")
+        group = ExceptionGroup("x", [ValueError("other"), budget])
+        with pytest.raises(BudgetExhaustedError) as exc_info:
+            raise_pattern_error(group)
+        assert exc_info.value is budget
+        assert exc_info.value.__cause__ is group
+
+    def test_uniform_non_budget_group_raises_its_type(self) -> None:
+        group = ExceptionGroup("x", [RuntimeError("a"), RuntimeError("b")])
+        with pytest.raises(RuntimeError, match="a"):
+            raise_pattern_error(group)
+
+    def test_mixed_non_budget_group_returns_for_caller_to_reraise(self) -> None:
+        group = ExceptionGroup("x", [RuntimeError("a"), ValueError("b")])
+        assert raise_pattern_error(group) is None

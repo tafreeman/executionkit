@@ -280,6 +280,38 @@ class TestMapReducePartialFailure:
             )
 
 
+class TestMapReduceUniformFailures:
+    async def test_several_map_failures_of_one_type_raise_that_type(self) -> None:
+        """Two MAP calls failing with ProviderError raise ProviderError.
+
+        gather_strict groups simultaneous failures in an ExceptionGroup;
+        map_reduce raises the documented error instead so callers can catch it.
+        """
+
+        class _FailTwoProvider:
+            supports_tools = True
+
+            async def complete(
+                self,
+                messages: Sequence[dict[str, Any]],
+                **kwargs: Any,
+            ) -> LLMResponse:
+                content = str(messages[0].get("content", ""))
+                if "item_a" in content or "item_b" in content:
+                    raise ProviderError("simulated provider failure")
+                return LLMResponse(content="ok")
+
+        with pytest.raises(ProviderError, match="simulated provider failure") as exc:
+            await map_reduce(
+                _FailTwoProvider(),  # type: ignore[arg-type]
+                inputs=["item_a", "item_b", "item_c"],
+                map_prompt_template=_MAP_TEMPLATE,
+                reduce_prompt_template=_REDUCE_TEMPLATE,
+                retry=RetryConfig(max_retries=0),
+            )
+        assert isinstance(exc.value.__cause__, ExceptionGroup)
+
+
 class TestMapReduceRetryAccounting:
     """Finding EK#3: total_calls counts every dispatched wire attempt,
     including failed retries, so it can exceed map_count + 1."""

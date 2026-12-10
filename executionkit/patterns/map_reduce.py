@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from executionkit._constants import DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
 from executionkit.engine.messages import user_message
-from executionkit.engine.parallel import gather_strict
+from executionkit.engine.parallel import gather_strict, raise_pattern_error
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.patterns.base import checked_complete
 from executionkit.provider import LLMProvider  # noqa: TC001
@@ -175,7 +175,13 @@ async def map_reduce(
             )
             for item in inputs
         ]
-        map_responses = await gather_strict(map_coros, max_concurrency=max_concurrency)
+        try:
+            map_responses = await gather_strict(
+                map_coros, max_concurrency=max_concurrency
+            )
+        except ExceptionGroup as eg:
+            raise_pattern_error(eg)
+            raise
         mapped_outputs = [r.content for r in map_responses]
 
     # -----------------------------------------------------------------
