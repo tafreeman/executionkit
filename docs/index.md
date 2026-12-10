@@ -22,6 +22,9 @@ third-party runtime dependencies.
     [Claude Agent SDK integration](integrations/claude-agent-sdk.md) call out
     the specific behavior changes.
 
+    This site is built from the `main` branch, which can include changes that
+    are not on PyPI yet. Those are listed under "Unreleased" in the changelog.
+
 ## Install and run
 
 ```bash
@@ -102,6 +105,12 @@ ExecutionKit makes specific guarantees, not general claims about model quality.
   attempts, including retries.
 - streaming helpers emit one model generation. They do not run the complete
   consensus, map-reduce, structured-output, or tool-execution algorithms.
+- `consensus()`, `map_reduce()`, and `Workflow` run calls concurrently. When
+  exactly one call fails, its error is raised directly (for example
+  `BudgetExhaustedError`). When two or more fail together, such as several
+  samples reaching the budget at once, Python's `ExceptionGroup` is raised
+  with each error inside. Use `except* BudgetExhaustedError:` to handle both
+  cases.
 
 Read the individual pattern page before choosing defaults for production code.
 

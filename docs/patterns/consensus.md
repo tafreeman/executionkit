@@ -112,6 +112,7 @@ asyncio.run(main())
 | `ConsensusFailedError` | `strategy="unanimous"` and responses differ. |
 | `BudgetExhaustedError` | `max_cost` exceeded mid-sample. Raised as a plain exception even when several samples trip the budget at once; the `ExceptionGroup` is kept as `__cause__`. |
 | `RateLimitError` / `ProviderError` | Bubbled from `Provider.complete` after retry exhaustion. |
+| `ExceptionGroup` | Two or more concurrent samples failed (for example, several hit `max_cost` at once). It holds each error. Exactly one failure is raised on its own, not wrapped. Catch both cases with `except* BudgetExhaustedError:`. |
 
 ## Tips
 
