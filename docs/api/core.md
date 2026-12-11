@@ -1,8 +1,8 @@
 # Pattern API
 
-This page renders signatures and docstrings from the current source. The
-task-focused pages under [Patterns](../patterns/index.md) explain when to use
-each function.
+This page renders signatures and docstrings straight from the source, so it matches
+the code the site was built from. For when to use each function, read the task-focused
+pages under [Patterns](../patterns/index.md).
 
 ## Async patterns
 
@@ -32,9 +32,10 @@ each function.
 
 ## Synchronous wrappers
 
-The wrappers accept the same pattern-specific keyword arguments as their async
-counterparts. They use `asyncio.run()` and therefore cannot run inside an
-active event loop.
+Each wrapper accepts the same arguments as its async counterpart and runs it with
+`asyncio.run()`, which starts a new event loop. That is why a wrapper raises
+`RuntimeError` inside a running event loop, such as a Jupyter cell or an async web
+handler, where you `await` the async pattern instead.
 
 ::: executionkit.consensus_sync
 
@@ -62,22 +63,26 @@ active event loop.
 
 ::: executionkit.types.TerminationReason
 
-`Evaluator` is an async callable:
+`Evaluator` is the async callable that `refine_loop()` uses to score each draft.
 
 ```text
 Callable[[str, LLMProvider], Awaitable[float]]
 ```
 
-It must return a finite score in the inclusive range `[0.0, 1.0]`.
+It must return a finite score in the inclusive range `[0.0, 1.0]`, because
+`refine_loop()` feeds that score to its convergence check and raises
+`ValueError` for NaN or any value outside the range.
 
-`CheckpointCallback` receives an iteration index and a plain state dictionary.
-It may be synchronous or async:
+`CheckpointCallback` is what `refine_loop()` and `react_loop()` call through their
+`on_checkpoint` argument with an iteration index and a plain state dictionary, and it
+may be synchronous or async.
 
 ```text
 Callable[[int, dict[str, Any]], Awaitable[None] | None]
 ```
 
-`PatternStep` is the callable protocol accepted by `pipe()`:
+`PatternStep` is the callable protocol that `pipe()` accepts for each step, and
+`pipe()` passes each step's output to the next step as its `prompt`.
 
 ```text
 async def step(
@@ -90,8 +95,9 @@ async def step(
 
 ## Advanced helpers
 
-Most applications should call a pattern or `Kit`. Custom pattern authors can
-use the same completion, budget, retry, and trace path as built-in patterns:
+Most applications should call a pattern or `Kit` directly. A custom pattern can use
+these helpers to get the same completion, budget enforcement, retry and tracing path
+that the built-in patterns use.
 
 ::: executionkit.patterns.base.checked_complete
 
@@ -101,7 +107,6 @@ use the same completion, budget, retry, and trace path as built-in patterns:
 
 ::: executionkit.engine.json_extraction.extract_json
 
-`checked_complete()` and `checked_stream()` require a caller-owned
-`CostTracker`. Preserve the source ordering of the budget check and call
-reservation: their no-`await` interval prevents concurrent asyncio tasks from
-passing the same call-budget slot.
+`checked_complete()` and `checked_stream()` require a caller-owned `CostTracker`.
+Each one checks the budget and reserves a call slot with no `await` in between, so
+concurrent asyncio tasks sharing one tracker cannot both claim the final slot.

@@ -1,7 +1,8 @@
 # Streaming
 
-ExecutionKit streams one provider generation as an async iterator. Algorithms
-that need complete responses before they can continue are not streamed.
+ExecutionKit can stream one provider generation as an async iterator, so you can
+show text to a user as it arrives. Patterns that need complete responses before they
+can continue, such as voting or JSON validation, are not streamed.
 
 ## Stream one generation
 
@@ -20,10 +21,12 @@ print()
 print(result.cost)
 ```
 
-Despite its name, `stream_consensus()` does not run consensus voting. Voting
-requires complete samples to compare, so the method streams one call.
+Despite its name, `stream_consensus()` does not run consensus voting. Voting needs
+complete samples to compare, so the method streams a single call. The provider has
+to satisfy `StreamingProvider`, and both streaming methods raise `TypeError` when it
+does not.
 
-`stream_react_loop()` also streams one call:
+`stream_react_loop()` also streams a single call.
 
 ```python
 result = await kit.stream_react_loop("Write a short status update.")
@@ -31,35 +34,32 @@ async for chunk in result.text_stream:
     print(chunk, end="")
 ```
 
-The method accepts `tools` for signature similarity with `Kit.react()`, but it
-does not execute them. A streamed tool-call response may contain no useful text
-delta.
+The method accepts `tools` so its signature matches `Kit.react()`, but it does not
+run them, and a streamed response that asks for a tool call may contain no text at
+all.
 
 ## Cost is final after consumption
 
-`StreamingPatternResult.cost` is a live view of recorded usage. Providers
-normally report final token counts at the end of the stream. Read cost after
-the `async for` loop has finished.
+`StreamingPatternResult.cost` is a live view of recorded usage, and providers
+normally report final token counts only at the end of the stream, so read `cost`
+after the `async for` loop has finished.
 
-When streaming through `Kit`, the stream's recorded usage is added to
-`kit.usage` when iteration ends or the iterator is closed. If a provider does
-not emit a final usage frame, token counts may remain zero even though the
-reserved call count is present.
+When you stream through `Kit`, the stream's usage is added to `kit.usage` when
+iteration ends or the iterator is closed. If a provider does not send a final usage
+frame, the token counts stay at zero even though the call itself is counted.
 
 ## Unsupported pattern flags
 
-These functions reject `stream=True`:
-
-- `structured()`, because parsing and validation require the complete text;
-- `map_reduce()`, because the reduce call needs all mapped outputs.
-
-`consensus()`, `refine_loop()`, `react_loop()`, and `pipe()` do not expose a
-stream flag. Use their normal async return values when you need the complete
-algorithm.
+`structured()` and `map_reduce()` accept a `stream` argument but raise `ValueError`
+when it is `True`, because parsing and validation need the complete text and the
+reduce call needs every mapped output. `consensus()`, `refine_loop()`, `react_loop()`
+and `pipe()` have no stream flag, so use their normal return values when you need
+the complete pattern.
 
 ## Provider requirements
 
-A streaming adapter must satisfy `StreamingProvider`:
+A streaming adapter must satisfy `StreamingProvider`. Its `stream()` is a plain method
+that returns an async iterator, so you call it without `await`.
 
 ```python
 from collections.abc import AsyncIterator
@@ -77,26 +77,21 @@ def stream(
     ...
 ```
 
-The built-in `Provider` parses OpenAI-format server-sent events. Endpoint
-support varies. Test:
-
-- normal text deltas;
-- the provider's end marker;
-- a final usage frame;
-- timeout and cancellation;
-- HTTP 429 and server errors; and
-- malformed event data.
+The built-in `Provider` parses OpenAI-format server-sent events, but endpoints differ
+in what they send. Test your endpoint for normal text deltas, the provider's end
+marker, a final usage frame, timeout and cancellation, HTTP 429 and server errors,
+and malformed event data.
 
 ## Tool-using applications
 
-For a turn that may need tools:
+A turn that may need tools cannot be streamed, so handle it in three steps.
 
-1. run `Kit.turn()` or `react_loop()` to completion;
-2. report progress through a trace callback; and
-3. stream a later text-only generation only if the additional call is useful.
+1. Run `Kit.turn()` or `react_loop()` to completion.
+2. Report progress to the user through a trace callback.
+3. Stream a later text-only generation only if the extra call is worth its cost.
 
-Do not show a streamed draft as the result of a tool loop that has not
-executed.
+Do not show a streamed draft as the answer of a tool loop that has not run, because
+it was written without the tool results.
 
 ## Related
 

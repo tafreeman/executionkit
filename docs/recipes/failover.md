@@ -6,8 +6,9 @@ tags:
 
 # Fail over between providers
 
-This adapter tries providers in order and moves to the next provider only when
-the current provider raises `RateLimitError`.
+This recipe keeps requests going when one provider is rate-limited. The adapter
+below tries providers in order and moves to the next one only when the current
+provider raises `RateLimitError`.
 
 ```python
 import asyncio
@@ -73,28 +74,27 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`LLMProvider` is a structural protocol. The adapter does not inherit from an
-ExecutionKit class; its `complete()` method is enough for patterns that do not
-use tools or streaming.
+`LLMProvider` is a structural protocol, so the adapter does not inherit from any
+ExecutionKit class. Its `complete()` method is enough for patterns that do not use
+tools or streaming.
 
 ## Failure behavior
 
-- Authentication errors, invalid requests, and provider failures are not
-  caught. The caller sees the original error.
-- If every provider is rate-limited, the adapter raises the last
-  `RateLimitError`.
-- A pattern's `RetryConfig` applies when the entire failover chain fails. Each
-  retry starts at the first provider again.
-- `result.cost` contains usage returned by the provider that completed each
-  call. Failed attempts can count as LLM calls, but usually have no token usage
-  because the provider did not return it.
+The adapter catches only `RateLimitError`. Authentication errors, invalid requests
+and other provider failures reach the caller unchanged. If every provider is
+rate-limited, it raises the last `RateLimitError`, and the pattern's `RetryConfig`
+then retries the whole chain from the first provider.
+
+`result.cost` holds the usage returned by whichever provider completed each call.
+A failed attempt can still count as an LLM call, but it usually adds no tokens
+because the provider sent back no usage.
 
 ## Tool calls and streaming
 
-The adapter above implements only `LLMProvider`. Do not mark it as supporting
-tools or streaming unless it also implements and delegates those protocol
-methods. A mixed provider list also needs an explicit policy for differing tool
-schemas and streaming behavior.
+The adapter above implements only `LLMProvider`. Do not set `supports_tools` or add
+`stream()` unless it also passes those calls on to the underlying providers. If the
+list mixes providers, decide how to handle their differences in tool schemas and
+streaming.
 
 For proactive provider selection, use [`Router`](cost-routing.md). For
 per-attempt pacing and retry settings, see

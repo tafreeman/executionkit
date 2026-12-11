@@ -6,9 +6,10 @@ tags:
 
 # Build a stateful tool-using assistant
 
-`Kit.turn()` keeps an OpenAI-format message history between calls. Each turn
-runs `react_loop`, executes requested tools, and stores the returned transcript
-for the next turn.
+This recipe builds a chat assistant that remembers the conversation and can call
+your own functions as tools. `Kit.turn()` keeps an OpenAI-format message history
+between calls, runs `react_loop` over it, executes any tools the model asks for, and
+stores the returned transcript so the next turn continues from it.
 
 ```python
 import asyncio
@@ -74,41 +75,40 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The concrete `Provider` uses the OpenAI tool-calling wire format and reports
-tool support. A custom provider must satisfy `ToolCallingProvider` before
-`Kit.turn()` or `react_loop()` will accept it.
+The built-in `Provider` uses the OpenAI tool-calling wire format and sets
+`supports_tools = True`. A custom provider has to satisfy `ToolCallingProvider` with
+that flag set to `True`, or `Kit.turn()` raises `TypeError`.
 
 ## State and accounting
 
-- `kit.messages` is the current conversation transcript.
-- A successful turn replaces the transcript with the messages returned by
-  `react_loop`.
-- A failed turn leaves the previous transcript unchanged.
-- `kit.usage` accumulates calls made through the Kit, including partial cost
-  attached to an `ExecutionKitError`.
-- Calls made directly through `kit.provider` are not recorded by the Kit.
+`kit.messages` holds the current transcript. A successful turn replaces it with the
+messages `react_loop` returns, and a failed turn leaves it unchanged, so you can
+retry the same turn. `kit.usage` adds up every call made through the Kit, including
+the partial cost attached to an `ExecutionKitError`, but it does not see calls you
+make directly through `kit.provider`.
 
-Persist `kit.messages` in the application if a conversation must survive a
-process restart. Treat the transcript as sensitive data: it can contain user
-input, model output, tool arguments, and tool results.
+The Kit keeps the transcript in memory only, so save `kit.messages` yourself if a
+conversation has to survive a process restart. Treat the transcript as sensitive
+data, because it can contain user input, model output, tool arguments and tool
+results.
 
 ## Tool boundary
 
-Tool schema validation is an input check, not an authorization system. A tool
-should still validate identifiers, enforce the caller's permissions, limit
-side effects, and return only the data needed for the answer. Use
-`ApprovalGate` before high-impact operations.
+Tool schema validation checks the model's arguments, but it is not authorization.
+A tool should still validate identifiers, enforce the caller's permissions, limit
+side effects and return only the data the answer needs. Put an `ApprovalGate` in
+front of any operation that changes something important.
 
-Tools requested in the same round run concurrently. Do not assume one tool
-call sees another call's side effects. Set a bounded timeout on every external
-operation.
+Tools requested in the same round run concurrently, so one tool call cannot rely on
+another call's side effects. Set a bounded timeout on every external operation, as
+the example does for its tool with `timeout=5.0`.
 
 ## Test the conversation
 
-Use `ConversationScript` for fixed, tool-free turn scripts. For a tool-using
-conversation, create an `EvalCase` that builds a `Kit`, runs the required turns,
-and asserts the final value or metadata. Tests should use `MockProvider`; live
-provider tests should remain explicit and opt-in.
+Use `ConversationScript` for a fixed script of turns that need no tools. For a
+conversation that uses tools, write an `EvalCase` that builds a `Kit`, runs the
+turns and checks the final value or metadata. Run these tests against
+`MockProvider`, and keep tests against a live provider explicit and opt-in.
 
 See [ReAct loop](../patterns/react-loop.md) for the execution limits and
 [Evaluation](../guides/evaluation.md) for test examples.

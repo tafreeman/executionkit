@@ -4,14 +4,15 @@
 
 ::: executionkit.kit.Kit
 
-`Kit` tracks cumulative usage for calls made through its methods. Direct calls
-through `kit.provider` are not included.
+`Kit` adds up usage for every call made through its methods, including the partial
+cost attached to an exception, but it does not see calls you make directly through
+`kit.provider`.
 
 ## Retry, pacing, and cost
 
 ::: executionkit.engine.retry.RetryConfig
 
-`DEFAULT_RETRY` is:
+`DEFAULT_RETRY` uses these values.
 
 ```python
 RetryConfig(
@@ -22,8 +23,12 @@ RetryConfig(
 )
 ```
 
-`max_retries` counts calls after the initial attempt. The default therefore
-allows at most four dispatched attempts for a retryable failure.
+`max_retries` counts calls after the initial attempt, so the default allows at most
+four dispatched attempts for a retryable failure. Only `RateLimitError` and
+`ProviderError` are retried by default. The backoff ceiling doubles with each
+attempt up to `max_delay`, and the actual wait is a random value below that ceiling
+(full jitter), which spreads out retries from many tasks that failed at the same
+time.
 
 ::: executionkit.engine.rate_bucket.TokenBucket
 
@@ -33,8 +38,8 @@ allows at most four dispatched attempts for a retryable failure.
 
 ::: executionkit.engine.convergence.ConvergenceDetector
 
-`CostTracker` is mutable and is safe for the package's asyncio accounting
-sequence. It is not thread-safe.
+`CostTracker` is mutable and safe to share between asyncio tasks on one event loop,
+but it is not thread-safe, because its counters are plain integers with no lock.
 
 ## Routing
 
@@ -76,12 +81,13 @@ sequence. It is not thread-safe.
 
 ::: executionkit.observability.TraceEvent
 
-`TraceCallback` accepts a `TraceEvent` and may return `None` or an awaitable.
+`TraceCallback` accepts a `TraceEvent` and may return `None` or an awaitable, so a
+plain function and an async function both work.
 
 ::: executionkit.observability.emit_trace
 
-The lower-level OpenTelemetry helpers live in
-`executionkit.observability`. They are not package-root exports:
+The lower-level OpenTelemetry helpers live in `executionkit.observability` and are
+not exported from the package root.
 
 ::: executionkit.observability.llm_span
 
@@ -89,8 +95,8 @@ The lower-level OpenTelemetry helpers live in
 
 ## Exceptions
 
-All package exceptions derive from `ExecutionKitError`. Each instance carries
-`cost` and `metadata`.
+All package exceptions derive from `ExecutionKitError`, and each instance carries
+`cost` and `metadata`, so you can still record what a failed run spent.
 
 ```text
 ExecutionKitError
