@@ -92,18 +92,14 @@ asyncio.run(main())
 
 ## What `pipe()` guarantees
 
-- Steps run in the supplied order.
-- The same provider is passed to every step.
+- Steps run in the supplied order with the same provider.
 - Shared keyword arguments are filtered against each step's signature.
-- `max_budget` is converted to each step's remaining `max_cost`.
-- The final cost is the sum of all step costs.
-- Metadata includes `step_count`, `step_metadata`, and `step_costs`.
+- `max_budget` becomes each step's remaining `max_cost`, and the final cost is
+  the sum of all step costs.
 - An `ExecutionKitError` carries cumulative cost and the completed
   `step_costs`.
 
-Token budgets are checked before each call. A successful response can put its
-token total above the configured amount; the next call is then blocked. The
-LLM call count is reserved before dispatch and includes retry attempts.
+Metadata keys and budget arithmetic are on the [Pipe](../patterns/pipe.md) page.
 
 ## When not to use a pipe
 
@@ -111,6 +107,5 @@ Write a normal async function when a step can be skipped, repeated, routed to a
 different provider, or compensated after failure. Use `Workflow` when named
 steps have dependencies and independent ready steps should run concurrently.
 
-See [Pipe](../patterns/pipe.md) for the full contract and
-[Workflows and approvals](../guides/workflows.md) for dependency-based
+See [Workflows and approvals](../guides/workflows.md) for dependency-based
 execution.

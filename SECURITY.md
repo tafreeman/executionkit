@@ -4,11 +4,11 @@
 
 | Version | Security fixes |
 |---|---|
-| 0.3.x | Yes |
-| 0.2.x and earlier | No |
+| 0.4.x | Yes |
+| 0.3.x and earlier | No |
 
-Upgrade to the newest 0.3.x release before reporting a defect that may already
-be fixed.
+Upgrade to the newest release before reporting a defect that may already be
+fixed.
 
 ## Report a vulnerability
 
@@ -30,7 +30,7 @@ data.
 ## Security model
 
 ExecutionKit runs inside the caller's Python process. It sends prompts to a
-configured model endpoint and may execute async Python tools registered by the
+configured model endpoint and may run async Python tools registered by the
 caller. The package does not isolate the process, authenticate end users, or
 authorize application-level actions.
 
@@ -116,14 +116,7 @@ control.
 The base package has no required third-party runtime dependencies. Optional
 extras and development tools still need normal vulnerability management.
 
-Repository checks include:
-
-- Bandit for Python source scanning;
-- `pip-audit` against `requirements.lock`;
-- CodeQL;
-- dependency updates through Dependabot;
-- private-key and secret scanning in pre-commit hooks; and
-- PyPI trusted publishing for releases.
-
-These checks reduce risk but do not prove that the package is free of
-vulnerabilities.
+Repository checks include Bandit, `pip-audit` against `requirements.lock`,
+CodeQL, Dependabot updates, private-key and secret scanning in pre-commit
+hooks, and PyPI trusted publishing for releases. These checks reduce risk but
+do not prove the package is free of vulnerabilities.

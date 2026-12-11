@@ -1,8 +1,7 @@
 # Execution controls
 
-This guide covers call budgets, retries, pacing, cost estimates, cumulative
-usage, and traces. These controls measure or limit execution; they do not
-measure answer quality.
+Call budgets, retries, pacing, cost estimates, cumulative usage, and traces.
+These controls measure or limit execution; they do not measure answer quality.
 
 ## Call and token budgets
 
@@ -32,19 +31,19 @@ Budget fields use these values:
 | Positive integer | Stop dispatching once recorded usage reaches the value. |
 | `-1` | Internal `pipe()` marker for a field exhausted by a prior step. Do not set it in application code. |
 
-Call accounting is strict within one asyncio event loop. The package checks and
-reserves a call slot without an `await` between those operations, so concurrent
-samples cannot claim the same remaining slot. Every dispatched retry reserves
+Call accounting is strict within one asyncio event loop. The package checks
+and reserves a call slot without an `await` between those operations, so
+concurrent samples cannot claim the same slot. Every dispatched retry reserves
 another slot.
 
 Token limits are checked before a call, using usage reported by completed
-responses. The package cannot know the next response's actual token count
-before dispatch. A successful response can therefore take the recorded total
-past an input- or output-token limit; the limit blocks the next call. If you
-need a hard per-response output bound, also set `max_tokens`.
+responses. The next response's token count is unknown before dispatch, so a
+successful response can take the recorded total past an input- or output-token
+limit, and the limit then blocks the next call. For a hard per-response output
+bound, also set `max_tokens`.
 
-`CostTracker` and the budget sequence are designed for one asyncio event loop.
-They are not thread-safe.
+`CostTracker` and the budget sequence are built for one asyncio event loop and
+are not thread-safe.
 
 ## Retries
 

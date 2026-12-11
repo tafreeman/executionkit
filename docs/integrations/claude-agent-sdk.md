@@ -1,17 +1,16 @@
 # Claude Agent SDK (subscription sign-in)
 
-`ClaudeAgentProvider` and the `claude` extra shipped in **0.4.0** (2026-09-23).
-See the `[0.4.0]` section of
-[CHANGELOG.md](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23).
-
 `ClaudeAgentProvider` runs ExecutionKit's provider-agnostic patterns against
 Claude using a **Claude subscription sign-in** instead of an API key. It is the
-only transport in the library that does not need `ANTHROPIC_API_KEY` or an
-OpenAI-compatible endpoint.
+only transport in the library that needs neither `ANTHROPIC_API_KEY` nor an
+OpenAI-compatible endpoint. It shipped with the `claude` extra in **0.4.0**
+(2026-09-23); see the
+[0.4.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23).
 
-See [ADR-016](../adr/016-claude-agent-sdk-transport.md) for why an SDK dependency
-is admitted here when [ADR-004](../adr/004-zero-runtime-dependencies.md) keeps
-the base install dependency-free.
+[ADR-016](../adr/016-claude-agent-sdk-transport.md) explains why an SDK
+dependency is admitted here although
+[ADR-004](../adr/004-zero-runtime-dependencies.md) keeps the base install
+dependency-free.
 
 ## Install
 
@@ -25,29 +24,22 @@ The extra also needs the Claude Code CLI on `PATH`, signed in once:
 claude
 ```
 
-That prerequisite is a machine-level one that pip cannot express. If the CLI is
-missing, the provider raises `PermanentError` with the install instruction
-rather than a transport error.
-
-Credentials are resolved entirely by the CLI. ExecutionKit never reads, stores,
-or forwards them.
+pip cannot express that machine-level prerequisite. If the CLI is missing, the
+provider raises `PermanentError` with the install instruction. The CLI resolves
+credentials entirely; ExecutionKit never reads, stores, or forwards them.
 
 ### If your process already has an API key
 
-The SDK spawns the CLI with `{**os.environ, **options.env}`, so a process that
-has `ANTHROPIC_API_KEY` set — which any process using `AnthropicBatchClient`
-does — would hand the child that key, and the CLI would authenticate with it.
-That is a silent credential-class switch: the call bills the API account
-instead of the subscription, and fails outright when the key is invalid or
-unfunded.
+The SDK spawns the CLI with `{**os.environ, **options.env}`. A process that
+has `ANTHROPIC_API_KEY` set (as one using `AnthropicBatchClient` often does)
+would hand that key to the CLI. The call would then bill the API account
+instead of the subscription, and fail if the key is invalid or unfunded.
 
 `ClaudeAgentProvider` therefore blanks `ANTHROPIC_API_KEY` and
-`ANTHROPIC_AUTH_TOKEN` in the CLI subprocess. They are blanked rather than
-removed because `options.env` merges *over* `os.environ` and can only override
-a key, never unset it; the CLI treats an empty value as absent.
-
-To deliberately bill an API key instead, say so explicitly — the constructor's
-`env` is applied over the scrub:
+`ANTHROPIC_AUTH_TOKEN` in the CLI subprocess. It blanks them because
+`options.env` can only override a variable, not unset it, and the CLI treats an
+empty value as absent. To bill an API key on purpose, pass it in `env`, which
+is applied over the scrub:
 
 ```python
 provider = ClaudeAgentProvider(env={"ANTHROPIC_API_KEY": "sk-ant-..."})
@@ -75,8 +67,7 @@ drops into `consensus()`, `refine_loop()`, `map_reduce()`, `structured()`,
 ## What this transport cannot do
 
 The Agent SDK is an agent harness, not a raw completions endpoint. Three
-controls have no equivalent, and the provider surfaces that rather than
-pretending otherwise.
+controls have no equivalent:
 
 | ExecutionKit input | Behaviour | Use instead |
 |---|---|---|
@@ -84,16 +75,16 @@ pretending otherwise.
 | `max_tokens` | Warns; the harness bounds by turns and spend | `max_budget_usd` |
 | `tools` | Raises `PermanentError` | `Provider` for `react_loop()` |
 
-Two consequences worth planning around:
+Two consequences:
 
-- **`consensus()` is weaker evidence here.** Its sample diversity normally comes
-  from temperature. Over this transport the samples vary only by the model's own
+- **`consensus()` is weaker evidence here.** Sample diversity normally comes
+  from temperature. Over this transport samples vary only by the model's own
   nondeterminism, so a unanimous vote says less than the same vote over
   `Provider`.
-- **`react_loop()` is unavailable.** The Agent SDK executes its own tools rather
-  than returning tool calls for the caller to run, which is the inverse of what
-  `react_loop()` needs. The provider does not set `supports_tools`, so
-  `react_loop()` rejects it up front instead of failing mid-loop.
+- **`react_loop()` is unavailable.** The Agent SDK runs its own tools instead of
+  returning tool calls for the caller to run. The provider does not set
+  `supports_tools`, so `react_loop()` rejects it up front instead of failing
+  mid-loop.
 
 ## Harness controls
 
@@ -118,9 +109,9 @@ completion has no filesystem, shell, or network side effects.
 
 ExecutionKit speaks OpenAI-style `messages`; the harness takes a prompt plus a
 system prompt. `system` turns are hoisted into `system_prompt`. A lone user turn
-is passed through verbatim; a genuine multi-turn history is rendered as a
-labelled transcript, because the SDK's streaming-input mode accepts only *user*
-messages and a prior assistant turn has no lossless representation.
+is passed through verbatim. A multi-turn history is rendered as a labelled
+transcript, because the SDK's streaming-input mode accepts only *user* messages
+and a prior assistant turn has no lossless representation.
 
 ## Usage and cost
 

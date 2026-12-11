@@ -43,12 +43,7 @@ the previous value.
 
 ## Return contract
 
-```python
-result.value
-result.score
-result.cost
-result.metadata
-```
+Every pattern returns a `PatternResult`:
 
 - `value` is the pattern output.
 - `score` is `None` unless the pattern defines a score.
@@ -74,27 +69,15 @@ Some patterns also accept `on_checkpoint` callbacks. These callbacks expose
 progress state but do not persist it; storage belongs to the caller.
 
 Read [Execution controls](../guides/execution-controls.md) before relying on
-budgets. Call-count limits are strict within one asyncio event loop, while a
-completed response can take a recorded token total beyond its pre-dispatch
-limit.
+budgets: call-count limits are strict within one asyncio event loop, but a
+completed response can take a token total past its pre-dispatch limit.
 
 ## Synchronous wrappers
 
-Each pattern has a package-root wrapper:
-
-```python
-from executionkit import (
-    consensus_sync,
-    map_reduce_sync,
-    pipe_sync,
-    react_loop_sync,
-    refine_loop_sync,
-    structured_sync,
-)
-```
-
-The wrappers call `asyncio.run()`. Use the async functions inside notebooks,
-async web handlers, or any other active event loop.
+Each pattern has a package-root wrapper named `<pattern>_sync`, such as
+`consensus_sync` and `map_reduce_sync`. The wrappers call `asyncio.run()`, so
+use the async functions inside notebooks, async web handlers, or any other
+active event loop.
 
 ## Exceptions
 

@@ -122,15 +122,19 @@ result = await refine_loop(
 
 ## Cost characteristics
 
-- **Up to `2 × (1 + max_iterations)` LLM calls** when using the default evaluator (one generation + one evaluation per round). A custom evaluator that doesn't call the LLM cuts this in half.
-- **Sequential.** Each iteration depends on the previous response — no parallelism.
-- **Best-result tracking.** The returned `value` is always the highest-scoring response seen, even if a later iteration regressed.
-- **`max_cost` is checked before every call.** A successful response can take
-  a token total above the limit; the next call is then blocked.
+- **Up to `2 × (1 + max_iterations)` LLM calls** with the default evaluator
+  (one generation and one evaluation per round). A custom evaluator that does
+  not call the LLM halves this.
+- **Sequential.** Each iteration depends on the previous response.
+- **Best-result tracking.** The returned `value` is always the highest-scoring
+  response seen, even if a later iteration regressed.
+- **Budgets.** `max_cost` is checked before every call; a successful response
+  can take a token total above the limit, and the next call is then blocked.
+  See [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 The checkpoint callback receives the iteration number and a plain dictionary
 with the current text, score, and recorded cost. Callback exceptions are
-logged and ignored so they do not stop the loop.
+logged and ignored.
 
 ## Errors
 
@@ -142,16 +146,13 @@ logged and ignored so they do not stop the loop.
 
 ## Security note
 
-The default evaluator wraps the text being scored in
-`<response_to_rate>` delimiters, instructs the model to ignore any instructions
-inside them, removes embedded closing delimiters, and truncates the text to
-`max_eval_chars`. These measures reduce prompt-injection risk; they do not turn
-a model score into a security decision. Use deterministic application rules for
-permissions and other high-impact gates.
-
-They are defense-in-depth, not a guarantee — an LLM-as-judge is not safe against
-a motivated attacker. Supply your own `evaluator` for production workloads whose
-input may be adversarial.
+The default evaluator wraps the text being scored in `<response_to_rate>`
+delimiters, tells the model to ignore instructions inside them, removes
+embedded closing delimiters, and truncates the text to `max_eval_chars`. These
+steps reduce prompt-injection risk but do not make an LLM judge safe against a
+motivated attacker. Do not turn a model score into a security decision; use
+deterministic application rules for permissions and other high-impact gates.
+Supply your own `evaluator` for production input that may be adversarial.
 
 ## Source
 

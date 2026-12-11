@@ -6,7 +6,7 @@ tags:
 
 # Structured Output
 
-`structured()` requests a JSON object or array from the model, parses it, and (optionally) validates it against a custom predicate. On parse or validation failure, it sends a **repair prompt** that includes the previous response and the error, then retries — up to `max_retries` times.
+`structured()` requests a JSON object or array from the model, parses it, and optionally validates it with your function. On a parse or validation failure, it sends a **repair prompt** that includes the previous response and the error, then retries, up to `max_retries` times.
 
 ## When to use / when not to use
 
@@ -121,9 +121,10 @@ The validator runs only when JSON parses successfully. Parse errors trigger repa
 
 ## Cost characteristics
 
-- **Best case: 1 LLM call.** Initial response parses and validates on the first try.
-- **Worst case: `1 + max_retries` LLM calls.** Each failed attempt costs one repair call.
-- **Sequential.** Repair depends on the prior response; no parallelism.
+- **Best case: 1 LLM call.** The first response parses and validates.
+- **Worst case: `1 + max_retries` LLM calls.** Each failed attempt costs one
+  repair call, and repair calls are sequential because each depends on the
+  prior response.
 - **`temperature=0.0` is the default.** Endpoint behavior can still vary.
 
 ## Errors
@@ -137,7 +138,7 @@ The validator runs only when JSON parses successfully. Parse errors trigger repa
 
 ## Tips
 
-- **Use a strict validator.** Type-check, bound-check, and field-presence-check at the validator level — the model is fast at obeying clear error messages.
+- **Use a strict validator.** Check types, bounds, and required fields in the validator. Clear error messages help the model repair its output.
 - **Schema-as-validator.** If the application already uses Pydantic 2, its
   model validation can supply the error text:
 
@@ -161,8 +162,8 @@ The validator runs only when JSON parses successfully. Parse errors trigger repa
 
   Pydantic is not an ExecutionKit dependency.
 
-- Keep repair counts bounded. Repeated failures can indicate an unclear prompt,
-  an unsupported schema, or a model that does not follow the requested format.
+- Keep repair counts low. Repeated failures can indicate an unclear prompt, an
+  unsupported schema, or a model that ignores the requested format.
 
 ## Source
 

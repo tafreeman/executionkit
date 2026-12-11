@@ -1,9 +1,9 @@
 # Architecture
 
-ExecutionKit is an in-process Python library. It provides bounded LLM call
-patterns, provider transport, usage accounting, and small coordination
-helpers. The calling application owns persistence, scheduling, identity,
-authorization, and user interfaces.
+ExecutionKit is an in-process Python library: bounded LLM call patterns,
+provider transport, usage accounting, and small coordination helpers. The
+calling application owns persistence, scheduling, identity, authorization, and
+user interfaces.
 
 ## Package boundaries
 
@@ -28,7 +28,7 @@ client.
 
 ## Module map
 
-The public and top-level coordination modules are:
+Top-level modules:
 
 | File | Responsibility |
 |---|---|
@@ -51,7 +51,7 @@ The public and top-level coordination modules are:
 | `executionkit/batches.py` | Anthropic Message Batches client and batch helpers. |
 | `executionkit/claude_sdk.py` | Claude Agent SDK transport; authenticates with a Claude subscription rather than an API key. |
 
-Pattern modules are:
+Pattern modules:
 
 | File | Responsibility |
 |---|---|
@@ -63,7 +63,7 @@ Pattern modules are:
 | `executionkit/patterns/structured.py` | JSON extraction, validation, and repair. |
 | `executionkit/patterns/map_reduce.py` | Concurrent map calls followed by one reduce call. |
 
-Engine modules are:
+Engine modules:
 
 | File | Responsibility |
 |---|---|
@@ -76,7 +76,7 @@ Engine modules are:
 | `executionkit/engine/retry.py` | Retry classification and jittered backoff. |
 | `executionkit/engine/voting.py` | Response normalization and vote tallying. |
 
-MCP modules are:
+MCP modules:
 
 | File | Responsibility |
 |---|---|
@@ -105,21 +105,20 @@ usage.
 
 ## Concurrency and accounting
 
-Concurrent pattern calls share one `CostTracker` inside the pattern. Budget
-check and call reservation occur without an `await` between them, so the LLM
-call limit cannot be raced by coroutines on one event loop.
+Concurrent pattern calls share one `CostTracker` inside the pattern. The budget
+check and call reservation happen with no `await` between them, so coroutines
+on one event loop cannot race past the call limit. Token fields are
+pre-dispatch checks: a response can cross a token limit because its usage is
+known only after it completes, and the next call is then blocked. See
+[Execution controls](guides/execution-controls.md#call-and-token-budgets).
 
-The token fields are pre-dispatch checks, not response-size ceilings. A
-successful response can exceed a token field because its usage is known only
-after completion. The next attempted call is blocked.
+`CostTracker`, `TokenBucket`, `Kit`, and workflow state are not safe for
+concurrent access from multiple operating-system threads. Use separate
+instances or add application-level locking.
 
-`CostTracker`, `TokenBucket`, `Kit`, and workflow state are not designed for
-concurrent access from multiple operating-system threads. Create separate
-instances or provide application-level locking.
-
-`Kit(rate_limiter=...)` takes one token per top-level Kit method. A
+`Kit(rate_limiter=...)` takes one token per top-level Kit method.
 `RetryConfig(rate_limit_strategy=...)` takes one token per provider attempt.
-Use the setting that matches the limit being enforced.
+Use the setting that matches the limit you are enforcing.
 
 ## Provider boundary
 
@@ -141,32 +140,28 @@ does not discover model capabilities.
 
 ## Tool execution boundary
 
-`react_loop()` treats model-requested tool calls as untrusted input.
-
-1. It rejects duplicate tool names when the loop starts.
-2. It validates the argument object and the supported top-level schema subset.
-3. If `jsonschema` is installed, it applies full JSON Schema validation.
-4. It asks the configured `ApprovalGate`, if any.
-5. It applies a timeout and runs calls from the same round concurrently.
-6. It truncates tool observations before adding them to model history.
-
-These checks do not replace authorization inside a tool. Tool code must still
-validate resource identifiers, caller permissions, and side-effect rules.
+`react_loop()` treats model-requested tool calls as untrusted input. It rejects
+duplicate tool names at start, validates arguments (full JSON Schema when
+`jsonschema` is installed), asks the configured `ApprovalGate`, applies a
+timeout, runs calls from one round concurrently, and truncates observations
+before adding them to history. These checks do not replace authorization
+inside a tool. See [ReAct tool loop](patterns/react-loop.md) and the
+[security policy](security.md).
 
 ## State, checkpoints, and resume
 
-Pattern checkpoints are observation callbacks. Exceptions raised by a pattern
-checkpoint callback are logged and do not stop that pattern.
+Pattern checkpoints are observation callbacks. Exceptions they raise are logged
+and do not stop the pattern.
 
-Workflow checkpoints are different: they contain completed outputs and
-accumulated usage after each ready batch. The caller provides the persistence
-function. A workflow resumed from a checkpoint skips step names already found
-in `checkpoint.outputs`. Workflow checkpoint callback exceptions propagate to
-the caller.
+Workflow checkpoints hold completed outputs and accumulated usage after each
+ready batch. The caller provides the persistence function. A resumed workflow
+skips step names already in `checkpoint.outputs`, and exceptions from the
+workflow checkpoint callback propagate to the caller. See
+[Workflows and approvals](guides/workflows.md#save-and-resume).
 
 Checkpoint data can contain prompts, outputs, tool observations, and
-application context. The caller is responsible for access control, encryption,
-retention, and schema migration.
+application context. The caller owns access control, encryption, retention,
+and schema migration.
 
 ## Value and mutation model
 
@@ -187,25 +182,11 @@ Stateful helpers are intentionally mutable:
 ## Errors
 
 All library exceptions derive from `ExecutionKitError` and can carry partial
-`cost` and diagnostic `metadata`.
+`cost` and diagnostic `metadata`. The hierarchy is in the
+[execution helper API](api/execution.md#exceptions).
 
-```text
-ExecutionKitError
-├── LLMError
-│   ├── RateLimitError
-│   ├── PermanentError
-│   └── ProviderError
-└── PatternError
-    ├── BudgetExhaustedError
-    ├── ConsensusFailedError
-    └── MaxIterationsError
-```
-
-Approval denial and timeout errors also derive directly from
-`ExecutionKitError`.
-
-Retry behavior is type-based. By default, `RateLimitError` and
-`ProviderError` are retryable; `PermanentError` is not.
+Retry behavior is type-based. By default, `RateLimitError` and `ProviderError`
+are retryable; `PermanentError` is not.
 
 ## Extension rules
 

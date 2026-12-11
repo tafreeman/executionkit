@@ -7,23 +7,23 @@ in-process workflows. It provides:
 - an HTTP client for OpenAI-compatible chat-completions endpoints;
 - cost, retry, rate-limit, trace, approval, and checkpoint helpers;
 - repeatable evaluation helpers; and
-- optional MCP, Anthropic Message Batches, JSON Schema, HTTPX, and
-  OpenTelemetry integrations.
+- optional MCP, Anthropic Message Batches, Claude Agent SDK, JSON Schema,
+  HTTPX, and OpenTelemetry integrations.
 
 The base package supports Python 3.11 through 3.13 and has no required
 third-party runtime dependencies.
 
 !!! note "Release status"
-    `pip install executionkit` currently installs **0.4.0** (2026-09-23). See
-    the `[0.4.0]` section of
-    [CHANGELOG.md](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23)
-    for the full list of what changed since 0.3.0 and how to migrate. The
-    [configuration reference](api/configuration.md#retryconfig) and
-    [Claude Agent SDK integration](integrations/claude-agent-sdk.md) call out
-    the specific behavior changes.
+    `pip install executionkit` installs **0.4.0** (2026-09-23). This site is
+    built from `main`, so it can describe changes that are not on PyPI yet.
+    Those changes are listed under "Unreleased" in
+    [CHANGELOG.md](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md).
 
-    This site is built from the `main` branch, which can include changes that
-    are not on PyPI yet. Those are listed under "Unreleased" in the changelog.
+    Moving from 0.3.0? The
+    [0.4.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23)
+    lists the changes and migration steps. The
+    [`RetryConfig` reference](api/configuration.md#retryconfig) covers the
+    behavior change most likely to affect you.
 
 ## Install and run
 
@@ -65,7 +65,7 @@ FR
 TokenUsage(input_tokens=..., output_tokens=..., llm_calls=3)
 ```
 
-Read [Installation](getting-started/installation.md) for optional extras and
+See [Installation](getting-started/installation.md) for optional extras and
 [Provider setup](getting-started/providers.md) for other endpoints.
 
 ## Choose a pattern
@@ -92,31 +92,26 @@ event loop.
 ## Understand the limits
 
 ExecutionKit makes specific guarantees, not general claims about model quality.
+Read the pattern page before choosing defaults for production code.
 
-- `consensus()` compares normalized response text. It does not judge semantic
-  equivalence.
+- `consensus()` compares normalized response text. It does not judge meaning.
 - `refine_loop()` is only as useful as its evaluator. The built-in evaluator
-  is model-based and should not authorize high-impact decisions.
+  is model-based; do not use it alone for high-impact decisions.
 - `react_loop()` bounds and validates the model-to-tool boundary. It does not
-  isolate caller-written Python tools.
-- `structured()` guarantees that returned data parsed and passed the supplied
+  isolate the Python tools you write.
+- `structured()` guarantees the returned data parsed and passed your
   validator. It does not make the data factually correct.
-- token budgets use provider-reported counts; call budgets count dispatched
+- Token budgets use provider-reported counts. Call budgets count dispatched
   attempts, including retries.
-- streaming helpers emit one model generation. They do not run the complete
+- Streaming helpers stream one model generation. They do not run the full
   consensus, map-reduce, structured-output, or tool-execution algorithms.
-- `consensus()`, `map_reduce()`, and `Workflow` run calls concurrently. When
-  exactly one call fails, its error is raised directly (for example
-  `BudgetExhaustedError`). When two or more fail together, such as several
-  samples reaching the budget at once, Python's `ExceptionGroup` is raised
-  with each error inside. Use `except* BudgetExhaustedError:` to handle both
-  cases.
-
-Read the individual pattern page before choosing defaults for production code.
+- `consensus()`, `map_reduce()`, and `Workflow` run calls concurrently. If
+  several fail together, a `BudgetExhaustedError` is raised directly with the
+  group as its `__cause__`. Failures that differ and include no budget error
+  surface as an `ExceptionGroup`. Release 0.4.0 raises an `ExceptionGroup`
+  whenever two or more fail together, so use `except*` if you support it.
 
 ## Add execution controls
-
-The package also provides small helpers around pattern calls:
 
 | Task | API |
 |---|---|
@@ -131,39 +126,32 @@ The package also provides small helpers around pattern calls:
 | Observe calls and steps | `TraceEvent`, `TraceCallback` |
 | Run repeatable checks | `EvalCase`, `EvalReport` |
 
-Start with:
-
-- [Execution controls](guides/execution-controls.md)
-- [Workflows and approvals](guides/workflows.md)
-- [Evaluation](guides/evaluation.md)
-- [Streaming](guides/streaming.md)
+Start with [Execution controls](guides/execution-controls.md),
+[Workflows and approvals](guides/workflows.md),
+[Evaluation](guides/evaluation.md), and [Streaming](guides/streaming.md).
 
 ## Use an integration
 
-The [MCP server](integrations/mcp.md) exposes two package operations over
-stdio without adding the MCP SDK as a dependency.
+- [MCP server](integrations/mcp.md): exposes two package operations over
+  stdio, without adding the MCP SDK as a dependency.
+- [Anthropic Message Batches](integrations/message-batches.md): submits
+  offline fan-out work through Anthropic's native batch API. It is separate
+  from the OpenAI-compatible `Provider`.
+- [Claude Agent SDK](integrations/claude-agent-sdk.md): reaches Claude through
+  a Claude subscription sign-in instead of an API key.
 
-The [Anthropic Message Batches](integrations/message-batches.md) integration
-submits offline fan-out work through Anthropic's native batch API. It is
-separate from the OpenAI-compatible `Provider`.
-
-Optional extras enable connection pooling, full JSON Schema validation, or
-OpenTelemetry API spans. The package keeps a working standard-library path
-when those extras are absent.
+Optional extras add connection pooling, full JSON Schema validation, or
+OpenTelemetry API spans. Without them, the package uses its standard-library
+path.
 
 ## Package boundary
 
-ExecutionKit runs inside one Python process. It does not include:
-
-- retrieval, embeddings, or vector storage;
-- persistent or distributed scheduling;
-- dashboards or spend-management services;
-- native adapters for every model provider; or
-- multi-agent coordination.
-
-Use the package inside a larger application when you need those capabilities.
-The [Architecture](architecture.md) page explains the boundary between modules
-and the extension points intended for callers.
+ExecutionKit runs inside one Python process. It does not include retrieval,
+embeddings, vector storage, persistent or distributed scheduling, dashboards,
+spend management, native adapters for every model provider, or multi-agent
+coordination. Use it inside a larger application that supplies those. The
+[Architecture](architecture.md) page explains the module boundaries and
+extension points.
 
 ## Reference
 

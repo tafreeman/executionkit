@@ -98,9 +98,11 @@ asyncio.run(main())
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
+| `tools` | `()` | Tools the model may call. |
+| `messages` | `None` | Start from this message list instead of `prompt`. Pass exactly one of `prompt` and `messages`. |
 | `max_rounds` | `8` | Maximum think-act-observe cycles. Raises `MaxIterationsError` if hit. |
 | `max_observation_chars` | `12000` | Truncation limit for each tool result before appending to history. |
-| `tool_timeout` | `None` | Per-call timeout override. Falls back to `Tool.timeout` (default `30.0s`). |
+| `tool_timeout` | `None` | When set, overrides every tool's own timeout. Otherwise each call uses `Tool.timeout` (default `30.0` s). |
 | `max_tool_calls_per_round` | `32` | Maximum requested calls executed in one round. Surplus calls receive rejection observations. |
 | `temperature` | `0.3` | Sampling temperature sent to the provider. |
 | `max_tokens` | `4096` | Per-completion token cap. |
@@ -111,7 +113,7 @@ asyncio.run(main())
 | `approval_gate` | `None` | Optional `ApprovalGate` checked before each tool body is executed. Denied calls become tool observations so the model can recover. |
 | `redact_trace_args` | `True` | Replace tool argument values in start events with `"[redacted]"`. |
 | `on_checkpoint` | `None` | Sync or async callback after each tool-using round. |
-| `summarizer` | `None` | Optional async summary callback for history removed from the active window. |
+| `summarizer` | `None` | Optional async summary callback for history removed from the active window. Without it, trimmed messages are dropped. |
 
 ## Tool definition
 
@@ -143,7 +145,7 @@ SQL inputs, shell inputs, and other domain rules before acting.
 
 ## Approval gates
 
-Pass an `ApprovalGate` when a human, policy service, or test double should approve tool execution before side effects happen:
+Pass an `ApprovalGate` to have a human, policy service, or test double approve each tool call before side effects happen:
 
 ```python
 from executionkit import ApprovalDecision, ApprovalGate, react_loop
@@ -176,13 +178,15 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 
 ## Cost characteristics
 
-- **`O(rounds)` LLM calls.** Bounded by `max_rounds`. Each round = one completion regardless of how many tools are called.
+- **`O(rounds)` LLM calls**, bounded by `max_rounds`. Each round is one
+  completion, however many tools it calls.
 - **Rounds are sequential.** Tool calls inside one round run concurrently, up
   to `max_tool_calls_per_round`.
-- **Context grows with every round** unless `max_history_messages` is set. A
-  caller-supplied `summarizer` can add a summary of removed messages to the
-  active request window.
-- **Tool failures don't crash the loop.** Unknown tools, schema violations, timeouts, and exceptions return an error string as the observation; the LLM gets a chance to recover.
+- **Context grows every round** unless `max_history_messages` is set. A
+  `summarizer` can add a summary of removed messages to the active request.
+- **Tool failures do not crash the loop.** Unknown tools, schema violations,
+  timeouts, and exceptions return an error string as the observation, and the
+  model can recover.
 
 ## Errors
 
@@ -195,12 +199,14 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 
 ## Security notes
 
-- **Never pass model-generated text to `eval()`, `exec()`, or a shell.** Treat
+- Never pass model-generated text to `eval()`, `exec()`, or a shell. Treat
   every tool argument as untrusted input.
-- **Tool errors return only the exception class name** to the LLM (for example,
-  `"Tool 'X' failed: TimeoutError"`), not the full message or traceback.
-- **JSON-Schema validation runs before** `execute` is called. Tools with `additionalProperties: false` reject unknown keys; missing `required` fields are caught.
-- **Tool timeout defaults to 30 s** but is overridable per-call via `tool_timeout=`. Set short timeouts for network tools.
+- A tool exception returns only its class name to the model (for example,
+  `"Tool 'X' failed: TimeoutError"`), not the message or traceback.
+- Set short timeouts for network tools.
+
+See the [security policy](../security.md#tool-execution) for what the loop
+checks and what the caller must still do.
 
 ## Source
 

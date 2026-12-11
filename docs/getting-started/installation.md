@@ -7,18 +7,7 @@ ExecutionKit requires Python 3.11 or newer. CI tests Python 3.11, 3.12, and
 
 ```bash
 python -m venv .venv
-```
-
-On macOS or Linux:
-
-```bash
-source .venv/bin/activate
-```
-
-In PowerShell:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
+source .venv/bin/activate          # PowerShell: .\.venv\Scripts\Activate.ps1
 ```
 
 ## Install the base package
@@ -47,19 +36,16 @@ python -c "import executionkit; print(executionkit.__version__)"
 | `docs` | `python -m pip install "executionkit[docs]"` | MkDocs, the Material theme, Mermaid, and mkdocstrings. |
 | `dev` | `python -m pip install "executionkit[dev]"` | Test, lint, type-check, coverage, build, and Bandit tools. |
 
-The `jsonschema` extra matters when a tool schema uses features outside the
-built-in top-level subset. Without the extra, those schemas fail closed before
-the tool runs.
+Without the `jsonschema` extra, tool schemas that use features outside the
+built-in top-level subset fail closed before the tool runs.
 
-The `otel` extra contains the API used by library code. Tests or applications
-that export spans also need an OpenTelemetry SDK and exporter chosen by the
-application.
+The `otel` extra installs only the OpenTelemetry API. To export spans, your
+application also needs an OpenTelemetry SDK and exporter.
 
 ## Install the latest `main`
 
-`pip install executionkit` installs the latest PyPI release. The `main` branch
-can include changes that are not released yet (see "Unreleased" in the
-changelog). To install `main` directly:
+`pip install executionkit` installs the latest PyPI release. `main` can include
+unreleased changes (see "Unreleased" in the changelog). To install it:
 
 ```bash
 python -m pip install "git+https://github.com/tafreeman/executionkit.git"
@@ -73,16 +59,7 @@ cd executionkit
 python -m pip install -e ".[dev,docs]" pip-audit
 ```
 
-Run the standard checks:
-
-```bash
-python -m ruff check executionkit tests scripts
-python -m mypy --strict executionkit
-python -m pytest -q
-python -m mkdocs build --strict
-```
-
-See [Contributing](../contributing.md) for the complete validation matrix.
+[Contributing](../contributing.md) lists the checks to run.
 
 ## Next
 
