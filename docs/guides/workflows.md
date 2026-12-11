@@ -1,13 +1,10 @@
 # Workflows and approvals
 
-ExecutionKit provides three small coordination helpers:
-
-- `Router` selects a provider before one pattern call;
-- `Workflow` runs named steps when their dependencies are complete; and
-- `Plan` runs named steps in order.
-
-They run in the current process. They do not provide a database, queue,
-scheduler, worker pool, or distributed lock.
+ExecutionKit has three small helpers for coordinating calls. `Router` picks a
+provider before a pattern call, `Workflow` runs named steps once their dependencies
+are complete, and `Plan` runs named steps in a fixed order. All three run in the
+current process, so there is no database, queue, scheduler, worker pool or
+distributed lock behind them, and work stops if the process stops.
 
 ## Route a call
 
@@ -33,11 +30,10 @@ result = await router.run(
 )
 ```
 
-Routing `context` is visible only to predicates. Other keyword arguments go to
-the pattern. Rules run in order; the first true predicate wins. If none match,
-the fallback provider is used.
-
-Predicates are caller code. Keep them fast and free of side effects.
+Only the predicates see `context`, and every other keyword argument goes to the
+pattern. Rules are checked in order, the first predicate that returns true picks the
+provider, and the fallback provider handles everything else. Predicates are your own
+code and run before every call, so keep them fast and free of side effects.
 
 ## Run dependency-ordered steps
 
@@ -67,17 +63,19 @@ print(result.outputs["summarize"])
 print(result.cost)
 ```
 
-Each step receives a copy of the outputs available when its batch starts.
-Steps that are ready in the same batch run concurrently. A step may return a
-plain value or `PatternResult`; workflow cost includes only returned
-`PatternResult.cost` values.
+Each step receives a copy of the outputs available when its batch starts, and steps
+that become ready in the same batch run concurrently. A step may return a plain value
+or a `PatternResult`, and the workflow's `cost` adds up only the `PatternResult.cost`
+values that steps return, so a step that calls a provider directly is not counted.
 
-Step names must be unique, dependencies must name existing steps, and a key in
-`initial_context` cannot match a step name.
+Step names must be unique and dependencies must name existing steps, or the
+`Workflow` constructor raises `ValueError`. A key in `initial_context` cannot match a
+step name either, and `run()` raises `ValueError` when one does.
 
 ### Save and resume
 
-`Workflow` calls `checkpoint_fn` after each completed batch:
+To survive a restart, pass a `checkpoint_fn`, which `Workflow` calls after each
+completed batch.
 
 ```python
 import json
@@ -98,7 +96,7 @@ def save(checkpoint: WorkflowCheckpoint) -> None:
 result = await workflow.run(checkpoint_fn=save)
 ```
 
-Resume with:
+To resume, load the saved checkpoint and pass it as `resume_from`.
 
 ```python
 saved = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -106,16 +104,17 @@ checkpoint = WorkflowCheckpoint.from_dict(saved)
 result = await workflow.run(resume_from=checkpoint, checkpoint_fn=save)
 ```
 
-The package does not write files itself; the example callback does. In an
-application, write atomically and protect the checkpoint with the same access
-controls as the workflow data.
+ExecutionKit does not write files itself, only the callback does. In an application,
+write the file atomically and protect it with the same access controls as the
+workflow data, because it holds every step output.
 
-Resume treats names present in `checkpoint.outputs` as completed steps.
-`step_index` records progress but is not the source used to decide which steps
-to skip. Step outputs must be JSON-compatible if you store them as JSON.
+On resume, any step whose name appears in `checkpoint.outputs` counts as completed
+and is skipped. `step_index` records progress but does not decide which steps to
+skip. If you store the checkpoint as JSON, every step output has to be
+JSON-compatible.
 
-An exception from `checkpoint_fn` propagates and stops the workflow after the
-batch has run. Make the callback idempotent if the application may retry it.
+An exception from `checkpoint_fn` propagates and stops the workflow after that batch
+has already run, so make the callback idempotent if your application may retry it.
 
 ## Run an ordered plan
 
@@ -143,9 +142,9 @@ plan = Plan(
 result = await plan.execute()
 ```
 
-Plan steps run one at a time in declaration order. The `instruction` field is
-descriptive data supplied to approval callbacks; `Plan` does not interpret it
-or send it to a model.
+Plan steps run one at a time in declaration order. The `instruction` field is a
+description that approval callbacks receive, and `Plan` neither interprets it nor
+sends it to a model, so it is context for the approver, not a prompt.
 
 ## Require approval
 
@@ -167,10 +166,9 @@ gate = ApprovalGate(
 result = await workflow.run(approval_gate=gate)
 ```
 
-The callback may be sync or async. Sync callbacks run in a worker thread so a
-timeout can still be enforced.
-
-Timeout policies are:
+The callback may be sync or async, and a sync callback runs in a worker thread so the
+timeout still applies even when it blocks, for example on `input()`. The `on_timeout`
+policy decides what happens when the timeout expires.
 
 | Policy | Result |
 |---|---|
@@ -178,13 +176,12 @@ Timeout policies are:
 | `deny` | Return a denied decision. A required gate then raises `ApprovalDeniedError`. |
 | `approve` | Approve after a timeout. This is fail-open and emits a warning. |
 
-`Workflow` and `Plan` call `ApprovalGate.require()`, so denial stops execution.
-`react_loop()` calls `request()` and turns denial into a tool observation so
-the model can choose another action.
+`Workflow` and `Plan` call `ApprovalGate.require()`, so a denial stops execution.
+`react_loop()` calls `request()` instead and turns a denial into a tool observation,
+so the model can choose another action.
 
-An approval gate is not authorization by itself. The application still needs
-to authenticate the user and enforce permissions inside the protected
-operation.
+An approval gate is not authorization. Your application still has to authenticate
+the user and enforce permissions inside the protected operation.
 
 ## Choose the right level
 

@@ -6,8 +6,9 @@ tags:
 
 # Route requests by an application policy
 
-`Router` selects a provider before a pattern starts. The decision is based on
-ordered predicates supplied by the application.
+This recipe sends each request to a different provider based on a rule you define,
+such as a service tier. `Router` picks the provider before the pattern starts by
+checking your predicates in order.
 
 ```python
 import asyncio
@@ -59,16 +60,17 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Rules run in order. The first true predicate wins. If no predicate matches,
-`fallback` is used.
+Rules are checked in order, the first predicate that returns true picks the
+provider, and `fallback` handles any request no rule matches.
 
-Routing inputs belong in `context`. Pattern arguments such as `num_samples`
-remain keyword arguments to `Router.run()`. ExecutionKit keeps those two
-inputs separate so a routing key cannot be passed accidentally to the pattern.
+Routing inputs go in `context`, and pattern arguments such as `num_samples` stay
+ordinary keyword arguments to `Router.run()`. ExecutionKit keeps the two apart, so a
+routing key such as `tier` cannot reach the pattern by accident.
 
 ## Choose a different pattern after routing
 
-Call `select()` directly when the route also determines which pattern runs:
+When the route also decides which pattern runs, call `select()` to get the
+provider and then call the pattern yourself.
 
 ```python
 from executionkit import Router, consensus, refine_loop
@@ -97,14 +99,15 @@ async def review(
 
 ## Cost policy belongs to the caller
 
-ExecutionKit does not include provider prices or model rankings. If routing is
-based on money, latency, residency, or account limits, load current values from
-your own configuration. Record `result.cost` with the selected route so the
-application can report usage by policy.
+ExecutionKit ships no provider prices or model rankings. If you route on cost,
+latency, data residency or account limits, load current values from your own
+configuration, and record `result.cost` with the route that was chosen so you can
+report usage by policy.
 
-Predicates are normal caller functions. Keep them fast, deterministic, and
-free of network calls. Use an explicit async classification step before
-routing when the decision itself needs a model call.
+Predicates are ordinary functions that run synchronously before every call, so keep
+them fast, deterministic and free of network calls. When the routing decision itself
+needs a model call, run that classification as a separate async step first and put
+its answer in `context`.
 
 For reactive failover, see [Fail over between providers](failover.md). For a
 fixed multi-step sequence, see [Compose pattern calls](composition.md).

@@ -1,5 +1,8 @@
 # Evaluation API
 
+These types run repeatable checks against a provider, either one prompt per case or
+a scripted conversation, and report how many passed.
+
 ## Single-run cases
 
 ::: executionkit.evals.EvalCase
@@ -22,7 +25,9 @@
 
 ::: executionkit.evals.live_provider_from_env
 
-`live_provider_from_env()` reads:
+`live_provider_from_env()` builds a provider only when you opt in, so a test suite
+can include live checks without calling a real endpoint by default. It reads these
+environment variables.
 
 | Variable | Required when enabled |
 |---|---|
@@ -31,8 +36,7 @@
 | `EXECUTIONKIT_MODEL` | Yes |
 | `EXECUTIONKIT_API_KEY` | No |
 
-It returns `None` when live evaluation is not enabled. It raises `ValueError`
-when the flag is enabled but a required value is missing.
-
-Read the [Evaluation guide](../guides/evaluation.md) for examples and the
-difference between repeatable and live checks.
+It returns `None` unless `EXECUTIONKIT_LIVE_EVAL=1`, and it raises `ValueError`
+when the flag is set but a required value is missing. Read the
+[Evaluation guide](../guides/evaluation.md) for examples and for the difference
+between repeatable and live checks.

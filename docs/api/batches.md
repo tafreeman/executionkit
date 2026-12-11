@@ -1,7 +1,8 @@
 # Anthropic Message Batches API
 
-These APIs call Anthropic's native Message Batches endpoint. They do not use
-the OpenAI-compatible `Provider`.
+These functions call Anthropic's native Message Batches endpoint with their own
+client, so they do not go through the OpenAI-compatible `Provider` and do not need
+the Anthropic SDK.
 
 ::: executionkit.batches.AnthropicBatchClient
 
@@ -9,5 +10,5 @@ the OpenAI-compatible `Provider`.
 
 ::: executionkit.batches.map_batch
 
-Read [Anthropic Message Batches](../integrations/message-batches.md) for
-configuration, polling behavior, and failure handling.
+For configuration, polling and failure handling, read
+[Anthropic Message Batches](../integrations/message-batches.md).

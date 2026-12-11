@@ -1,17 +1,21 @@
 # Providers and responses
 
+This page covers the built-in HTTP client, the protocols a custom provider has to
+satisfy, and the response types every pattern works with.
+
 ## Built-in HTTP client
 
-`Provider` appends `/chat/completions` to `base_url`, sends OpenAI-format JSON,
-and parses OpenAI-format responses. It uses `urllib` in the base install and
-an `httpx.AsyncClient` when the `httpx` extra is installed.
+`Provider` appends `/chat/completions` to `base_url`, sends OpenAI-format JSON and
+parses OpenAI-format responses, so it works with any endpoint that speaks that
+format. It uses the standard library's `urllib` in the base install and switches to
+a pooled `httpx.AsyncClient` when the `httpx` extra is installed.
 
 ::: executionkit.provider.Provider
 
 ## Provider protocols
 
-These are structural protocols. A custom provider does not need to inherit
-from them, but its methods and attributes must have compatible signatures.
+These are structural protocols, so a custom provider does not need to inherit from
+them, but its methods and attributes must have compatible signatures.
 
 ::: executionkit.provider.LLMProvider
 
@@ -19,13 +23,13 @@ from them, but its methods and attributes must have compatible signatures.
 
 ::: executionkit.provider.StreamingProvider
 
-At runtime, a `@runtime_checkable` protocol checks whether required attributes
-exist; it does not validate the full type signature. Run a static type checker
-and integration tests for custom adapters.
+At runtime, a `@runtime_checkable` protocol only checks that the required
+attributes exist and does not validate the full type signature, so run a static
+type checker and integration tests against a custom adapter.
 
 Set `supports_tools = True` only when the adapter can send OpenAI-format tool
-schemas and parse tool calls. `react_loop()` rejects a provider when the flag
-is absent or false.
+schemas and parse tool calls. `react_loop()` and `Kit.turn()` reject a provider when
+the flag is absent or not `True`.
 
 ## Response types
 
@@ -33,22 +37,22 @@ is absent or false.
 
 ::: executionkit.provider.ToolCall
 
-`LLMResponse.raw` is the unmodified provider payload. ExecutionKit does not
-emit it in package-owned traces. Caller code must redact it before logging.
+`LLMResponse.raw` is the unmodified provider payload. ExecutionKit does not put it
+in its own trace events, so if your code logs it, you have to redact it first.
 
-`LLMResponse.usage` accepts these token field names:
-
-- `prompt_tokens` and `completion_tokens`; or
-- `input_tokens` and `output_tokens`.
-
-Missing usage fields count as zero. Boolean, negative, or implausibly large
-counts raise `ProviderError` when the properties are read.
+`LLMResponse.usage` accepts either the OpenAI token field names
+(`prompt_tokens` and `completion_tokens`) or the Anthropic-style names
+(`input_tokens` and `output_tokens`). A missing field counts as zero, and a
+boolean, negative or implausibly large count raises `ProviderError` when you read
+the `input_tokens` or `output_tokens` property.
 
 ## Test provider
 
 ::: executionkit._mock.MockProvider
 
-Import it from the package root:
+`MockProvider` returns scripted responses in order, cycling when the list runs out,
+and records each call, so tests run without network access. Import it from the
+package root.
 
 ```python
 from executionkit import MockProvider
@@ -56,20 +60,20 @@ from executionkit import MockProvider
 provider = MockProvider(responses=["draft", "final"])
 ```
 
-It records calls and returns scripted responses without network access.
-
 ## Adapter checklist
 
-A custom adapter should:
+A custom adapter should do the following, so that patterns, retries and cost
+tracking behave the same way they do with the built-in `Provider`.
 
-1. accept OpenAI-format message dictionaries;
-2. translate pattern options such as `temperature`, `max_tokens`, and `tools`;
-3. return `LLMResponse`;
-4. translate provider tool calls into `ToolCall`;
-5. report token usage when available;
-6. map retryable and non-retryable failures to the appropriate ExecutionKit
-   exception; and
-7. test basic calls, tools, streaming, cancellation, timeout, and malformed
+1. Accept OpenAI-format message dictionaries.
+2. Translate pattern options such as `temperature`, `max_tokens` and `tools`.
+3. Return `LLMResponse`.
+4. Translate provider tool calls into `ToolCall`.
+5. Report token usage when the provider returns it.
+6. Map retryable and non-retryable failures to the matching ExecutionKit
+   exception (`RateLimitError`, `ProviderError` or `PermanentError`), because
+   the retry logic decides what to retry by exception type.
+7. Test basic calls, tools, streaming, cancellation, timeouts and malformed
    responses separately.
 
 See [Provider setup](../getting-started/providers.md) for a complete custom
