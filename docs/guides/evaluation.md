@@ -1,10 +1,14 @@
 # Evaluation
 
-The eval helpers run a function, check its result, and return structured
-pass/fail data. They do not choose datasets, define product quality, or make
-model results repeatable.
+The evaluation helpers run a function, check its result, and return structured
+pass/fail data that your tests can inspect. They do not choose datasets, define
+product quality, or make model results repeatable, so those decisions stay with
+you.
 
 ## Run repeatable cases
+
+The following suite runs one deterministic case against a `MockProvider`, so it
+needs no network access and gives the same result on every run.
 
 ```python
 from executionkit import EvalCase, MockProvider, consensus, run_eval_suite
@@ -32,7 +36,8 @@ print(report.summary())
 assert report.passed
 ```
 
-`run` and `check` may be sync or async. The check result is interpreted as:
+Both `run` and `check` may be synchronous or asynchronous functions, and the
+value returned by `check` is interpreted as follows:
 
 | Return value | Outcome |
 |---|---|
@@ -40,14 +45,14 @@ assert report.passed
 | `False` | Fail with a generic reason |
 | Non-empty string | Fail with that string as the reason |
 
-An exception in `run` or `check` becomes a failed `EvalResult`. The remaining
-cases still run. For repeatable cases, use `MockProvider` or pure functions and
-require `report.passed`.
+An exception raised in `run` or `check` produces a failed `EvalResult`, and the
+remaining cases still execute. For repeatable cases, use `MockProvider` or pure
+functions, and require that `report.passed` is true.
 
 ## Use an accuracy threshold
 
-Live model output can vary. Set `min_accuracy` only when a partial pass rate is
-an intentional part of the eval definition:
+Live model output can vary between runs. Set `min_accuracy` only when a partial
+pass rate is an intentional part of the evaluation definition:
 
 ```python
 report = await run_eval_suite(cases, min_accuracy=0.8)
@@ -57,16 +62,18 @@ if not report.accuracy_passed:
         print(failure.name, failure.reason)
 ```
 
-`report.passed` still means every case passed. `report.accuracy_passed`
-compares the measured accuracy with `min_accuracy`.
+With a threshold configured, `report.passed` still means that every case passed,
+while `report.accuracy_passed` compares the measured accuracy with
+`min_accuracy`.
 
-Do not lower a threshold merely to make an unstable run green. Record the
-model, endpoint, prompt version, dataset version, and sample size outside the
-basic `EvalReport` when those values matter.
+Do not lower a threshold merely to make an unstable run pass. When the model,
+endpoint, prompt version, dataset version, or sample size matters, record it
+separately, outside the basic `EvalReport`.
 
 ## Evaluate conversation state
 
-`ConversationScript` drives several text-only turns through one `Kit`:
+To evaluate behavior across a conversation, `ConversationScript` drives several
+text-only turns through one `Kit`:
 
 ```python
 from executionkit import (
@@ -94,9 +101,9 @@ kit = Kit(MockProvider(responses=["Order 12345 noted.", "You mentioned 12345."])
 report = await run_conversation_script(script, kit)
 ```
 
-The helper calls `kit.turn()` without a tool list. Use a normal `EvalCase` when
-the conversation must register tools or inspect application state around each
-turn.
+This helper calls `kit.turn()` without a tool list. Use a normal `EvalCase`
+instead when the conversation must register tools or inspect application state
+around each turn.
 
 ## Enable a live provider
 
@@ -108,7 +115,7 @@ if provider is None:
     print("live eval disabled")
 ```
 
-Set:
+Enable it by setting these environment variables:
 
 ```text
 EXECUTIONKIT_LIVE_EVAL=1
@@ -117,16 +124,17 @@ EXECUTIONKIT_MODEL=<model ID>
 EXECUTIONKIT_API_KEY=<optional key>
 ```
 
-When the enable flag is absent, the helper returns `None`. When it is set,
-missing base URL or model values raise `ValueError`.
+When the enable flag is absent, the helper returns `None`. When the flag is
+set, a missing base URL or model value raises `ValueError`.
 
-Keep live checks separate from required repeatable checks. A live run can fail
-from endpoint outages, rate limits, model changes, or sampling variation even
-when package behavior is unchanged.
+Keep live checks separate from the required repeatable checks. A live run can
+fail because of endpoint outages, rate limits, model changes, or sampling
+variation, even when the package behavior is unchanged.
 
 ## Repository eval tiers
 
-The repository uses several tiers for different questions:
+The repository organizes its own evaluations into several tiers, and each tier
+answers a different question:
 
 | Tier | Question | Required for normal CI |
 |---|---|---|
@@ -136,16 +144,16 @@ The repository uses several tiers for different questions:
 | Judge calibration | Does the chosen judge rank controlled good and bad answers in the expected order? | No |
 | Claude corpus review | Does an external model agree with the written expected outcome for each failure case? | No |
 
-Only the first two tiers are repeatable package gates. Live and judge tiers are
-additional evidence; they are not proof of general model quality.
+Only the first two tiers are repeatable package gates. The live and judge tiers
+provide additional evidence, but they are not proof of general model quality.
 
 ## Build useful cases
 
-A good eval case states the behavior being checked, the input and relevant
-configuration, the expected result or failure mode, why the check is stable,
-and which change should make it fail. Avoid checks that only assert a
-non-empty string came back. Prefer exact values, bounded invariants, metadata,
-error types, or application rules.
+A good evaluation case states the behavior being checked, the input and relevant
+configuration, and the expected result or failure mode. It also explains why the
+check is stable and which change should make it fail. Avoid checks that only
+assert that a non-empty string came back. Prefer exact values, bounded
+invariants, metadata, error types, or application rules.
 
 ## Related
 

@@ -8,14 +8,14 @@ Authorization: Bearer {api_key}
 Content-Type: application/json
 ```
 
-The request and response use the OpenAI chat-completions shape. The endpoint
-must return a `choices` array with message content. It may return OpenAI- or
-Anthropic-style token-usage fields.
+Both the request and the response use the OpenAI chat-completions format. The
+endpoint must return a `choices` array that contains message content, and it may
+report token usage in either OpenAI-style or Anthropic-style fields.
 
-ExecutionKit does not discover models or translate native provider formats.
-Choose a model the endpoint supports and test the features you need. Do not
-assume an endpoint supports tools or streaming because it supports basic chat
-completions.
+ExecutionKit does not discover models or translate native provider formats, so
+choose a model that the endpoint supports and test the capabilities you require.
+Do not assume that an endpoint supports tools or streaming because it supports
+basic chat completions.
 
 ## OpenAI
 
@@ -33,7 +33,8 @@ provider = Provider(
 
 ## Ollama
 
-Ollama exposes an OpenAI-compatible endpoint at `/v1`:
+Ollama exposes an OpenAI-compatible endpoint at the `/v1` path, so the
+configuration needs only that base URL and an installed model:
 
 ```python
 provider = Provider(
@@ -67,13 +68,13 @@ provider = Provider(
 )
 ```
 
-The selected model needs a compatible chat template. See the
+For llama.cpp, the selected model also needs a compatible chat template. See the
 [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1chatcompletions-openai-compatible-chat-completions-api).
 
 ## GitHub Models
 
-GitHub Models uses the current `models.github.ai` inference endpoint and model
-IDs in `publisher/model` form:
+GitHub Models uses the current `models.github.ai` inference endpoint, and it
+expects model identifiers in the `publisher/model` format:
 
 ```python
 provider = Provider(
@@ -112,25 +113,28 @@ See [Groq OpenAI compatibility](https://console.groq.com/docs/openai).
 
 ## Anthropic
 
-Anthropic's Messages API is not the OpenAI chat-completions API. For live
-requests, use an OpenAI-compatible gateway or write an `LLMProvider` adapter.
+Anthropic's Messages API is different from the OpenAI chat-completions API. For
+live requests, you can use an OpenAI-compatible gateway or write your own
+`LLMProvider` adapter.
 
-For offline fan-out work, ExecutionKit has a separate native integration. See
+For offline fan-out workloads, ExecutionKit provides a separate native
+integration, which is described in
 [Anthropic Message Batches](../integrations/message-batches.md).
 
 ## Azure OpenAI
 
-The native Azure OpenAI REST API uses deployment-specific URLs, an
-`api-version` query parameter, and authentication shapes that the default
-`Provider` does not construct. Use an OpenAI-compatible gateway or implement a
-custom `LLMProvider` for the native API.
+The native Azure OpenAI REST API uses deployment-specific URLs, an `api-version`
+query parameter, and authentication formats that the default `Provider` does not
+construct. Use an OpenAI-compatible gateway, or implement a custom `LLMProvider`
+for the native API.
 
 ## Provider options
 
-`base_url` and `model` are required. `api_key`, `default_temperature`,
-`default_max_tokens`, and `timeout` are optional. Defaults and meanings are in
-the [configuration reference](../api/configuration.md#provider). Pattern-level
-`temperature` and `max_tokens` override the provider defaults.
+The `base_url` and `model` arguments are required, while `api_key`,
+`default_temperature`, `default_max_tokens`, and `timeout` are optional. Their
+defaults and meanings are documented in the
+[configuration reference](../api/configuration.md#provider). Any `temperature`
+or `max_tokens` value set at the pattern level overrides the provider defaults.
 
 ## Connection lifecycle
 
@@ -143,13 +147,13 @@ async with Provider(
     result = await provider.complete([{"role": "user", "content": "Hello"}])
 ```
 
-With `httpx` installed, `Provider` owns an `httpx.AsyncClient`. Leave the
+When `httpx` is installed, `Provider` owns an `httpx.AsyncClient`. Leave the
 `async with` block or call `await provider.aclose()` to close it.
 
 ## Custom provider
 
-Any object with the `LLMProvider.complete()` signature can be passed to a
-pattern:
+You can pass a pattern any object that implements the `LLMProvider.complete()`
+signature, as in this example:
 
 ```python
 from collections.abc import Sequence
@@ -178,16 +182,18 @@ class MyProvider:
         )
 ```
 
-For `react_loop()`, the adapter must also set `supports_tools = True` and
-return `ToolCall` objects. Set the flag only when the adapter can send tool
+To work with `react_loop()`, the adapter must also set `supports_tools = True`
+and return `ToolCall` objects. Set that flag only when the adapter can send tool
 schemas and parse tool calls correctly.
 
-For streaming, implement the separate `StreamingProvider.stream()` protocol.
-Read [Providers and responses](../api/adapters.md) for the exact interfaces.
+For streaming support, implement the separate `StreamingProvider.stream()`
+protocol. The exact interfaces are documented in
+[Providers and responses](../api/adapters.md).
 
 ## Security
 
-- Store keys outside source code, and use HTTPS for remote endpoints.
+- Store keys outside source code, and use HTTPS for remote
+  endpoints.
 - Treat `LLMResponse.raw` as unredacted provider data.
 - Apply an endpoint allowlist in the calling application when users can
   influence `base_url`.

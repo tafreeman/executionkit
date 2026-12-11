@@ -6,7 +6,7 @@ tags:
 
 # Iterative Refinement
 
-`refine_loop()` generates an initial response, scores it, then asks the model to improve it. The loop stops when the score crosses `target_score`, score deltas stall beyond `patience`, or `max_iterations` is hit. The best-scoring response is returned.
+`refine_loop()` generates an initial response, scores it with an evaluator, and then asks the model to improve it. The loop stops when the score reaches `target_score`, when score improvements stall beyond the `patience` limit, or when it exhausts `max_iterations`. It returns the highest-scoring response.
 
 ## When to use / when not to use
 
@@ -73,9 +73,9 @@ asyncio.run(main())
 
 ## Custom evaluator
 
-Supply a caller-owned evaluator when the task has a deterministic or
-domain-specific rule. The default evaluator asks the same provider to score
-the answer, so it adds cost and inherits that model's judgment limits.
+Supply your own evaluator when the task has a deterministic or domain-specific
+scoring rule. The default evaluator asks the same provider to score the answer,
+so it adds cost and inherits the judgment limitations of that model.
 
 ```python
 async def length_evaluator(text: str, _: object) -> float:
@@ -122,19 +122,20 @@ result = await refine_loop(
 
 ## Cost characteristics
 
-- **Up to `2 × (1 + max_iterations)` LLM calls** with the default evaluator
-  (one generation and one evaluation per round). A custom evaluator that does
-  not call the LLM halves this.
-- **Sequential.** Each iteration depends on the previous response.
+- **Up to `2 × (1 + max_iterations)` LLM calls** with the default evaluator,
+  because each round performs one generation and one evaluation. A custom
+  evaluator that does not call the LLM halves this number.
+- **Sequential execution.** Each iteration depends on the previous response, so
+  the calls cannot run concurrently.
 - **Best-result tracking.** The returned `value` is always the highest-scoring
-  response seen, even if a later iteration regressed.
-- **Budgets.** `max_cost` is checked before every call; a successful response
+  response observed, even if a later iteration regressed.
+- **Budgets.** `max_cost` is checked before every call. A successful response
   can take a token total above the limit, and the next call is then blocked.
   See [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 The checkpoint callback receives the iteration number and a plain dictionary
-with the current text, score, and recorded cost. Callback exceptions are
-logged and ignored.
+that contains the current text, score, and recorded cost. Any exception raised
+by the callback is logged and ignored.
 
 ## Errors
 
@@ -147,12 +148,13 @@ logged and ignored.
 ## Security note
 
 The default evaluator wraps the text being scored in `<response_to_rate>`
-delimiters, tells the model to ignore instructions inside them, removes
+delimiters, instructs the model to ignore any instructions inside them, removes
 embedded closing delimiters, and truncates the text to `max_eval_chars`. These
-steps reduce prompt-injection risk but do not make an LLM judge safe against a
-motivated attacker. Do not turn a model score into a security decision; use
-deterministic application rules for permissions and other high-impact gates.
-Supply your own `evaluator` for production input that may be adversarial.
+measures reduce prompt-injection risk, but they do not make an LLM judge safe
+against a motivated attacker. Do not turn a model score into a security
+decision, and use deterministic application rules for permissions and other
+high-impact gates. Supply your own `evaluator` for production input that may be
+adversarial.
 
 ## Source
 

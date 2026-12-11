@@ -6,7 +6,7 @@ tags:
 
 # Structured Output
 
-`structured()` requests a JSON object or array from the model, parses it, and optionally validates it with your function. On a parse or validation failure, it sends a **repair prompt** that includes the previous response and the error, then retries, up to `max_retries` times.
+`structured()` requests a JSON object or array from the model, parses the response, and optionally validates it with your function. When parsing or validation fails, it sends a **repair prompt** containing the previous response and the error, and it repeats this process up to `max_retries` times.
 
 ## When to use / when not to use
 
@@ -109,7 +109,7 @@ A validator is `Callable[[StructuredValue], str | None | bool]` where `Structure
 | `False` | ✗ Reject with generic message |
 | any other string | ✗ Reject; the string becomes the repair prompt's error description |
 
-The validator runs only when JSON parses successfully. Parse errors trigger repair regardless.
+The validator runs only when the JSON parses successfully, whereas a parsing error triggers a repair regardless of the validator.
 
 ## Metadata keys
 
@@ -121,11 +121,13 @@ The validator runs only when JSON parses successfully. Parse errors trigger repa
 
 ## Cost characteristics
 
-- **Best case: 1 LLM call.** The first response parses and validates.
+- **Best case: 1 LLM call**, when the first response parses and validates
+  successfully.
 - **Worst case: `1 + max_retries` LLM calls.** Each failed attempt costs one
-  repair call, and repair calls are sequential because each depends on the
-  prior response.
-- **`temperature=0.0` is the default.** Endpoint behavior can still vary.
+  repair call, and the repair calls execute sequentially because each one
+  depends on the previous response.
+- **`temperature=0.0` is the default**, although endpoint behavior can still
+  vary between calls.
 
 ## Errors
 
@@ -138,9 +140,9 @@ The validator runs only when JSON parses successfully. Parse errors trigger repa
 
 ## Tips
 
-- **Use a strict validator.** Check types, bounds, and required fields in the validator. Clear error messages help the model repair its output.
-- **Schema-as-validator.** If the application already uses Pydantic 2, its
-  model validation can supply the error text:
+- **Use a strict validator.** Check data types, bounds, and required fields in the validator, and return clear error messages so that the model can repair its output.
+- **Schema-as-validator.** If your application already uses Pydantic 2, its
+  model validation can supply the descriptive error text:
 
   ```python
   from pydantic import BaseModel, ValidationError
@@ -162,8 +164,8 @@ The validator runs only when JSON parses successfully. Parse errors trigger repa
 
   Pydantic is not an ExecutionKit dependency.
 
-- Keep repair counts low. Repeated failures can indicate an unclear prompt, an
-  unsupported schema, or a model that ignores the requested format.
+- Keep the repair count low, because repeated failures can indicate an ambiguous
+  prompt, an unsupported schema, or a model that ignores the requested format.
 
 ## Source
 

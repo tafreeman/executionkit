@@ -1,7 +1,7 @@
 # Installation
 
-ExecutionKit requires Python 3.11 or newer. CI tests Python 3.11, 3.12, and
-3.13 on Linux and Windows.
+ExecutionKit requires Python 3.11 or newer, and CI tests Python 3.11, 3.12, and
+3.13 on both Linux and Windows.
 
 ## Create an environment
 
@@ -16,10 +16,10 @@ source .venv/bin/activate          # PowerShell: .\.venv\Scripts\Activate.ps1
 python -m pip install executionkit
 ```
 
-The base install has no required third-party dependencies. `Provider` uses
-the standard-library `urllib` transport.
+The base installation has no required third-party dependencies, and `Provider`
+uses the standard-library `urllib` transport.
 
-Verify the install:
+Once the install finishes, check that Python can import the package:
 
 ```bash
 python -c "import executionkit; print(executionkit.__version__)"
@@ -39,13 +39,14 @@ python -c "import executionkit; print(executionkit.__version__)"
 Without the `jsonschema` extra, tool schemas that use features outside the
 built-in top-level subset fail closed before the tool runs.
 
-The `otel` extra installs only the OpenTelemetry API. To export spans, your
-application also needs an OpenTelemetry SDK and exporter.
+The `otel` extra installs only the OpenTelemetry API, so exporting spans also
+requires an OpenTelemetry SDK and exporter in your application.
 
 ## Install the latest `main`
 
-`pip install executionkit` installs the latest PyPI release. `main` can include
-unreleased changes (see "Unreleased" in the changelog). To install it:
+`pip install executionkit` installs the latest PyPI release, whereas `main` can
+include unreleased changes (see "Unreleased" in the changelog). To install that
+branch instead, run:
 
 ```bash
 python -m pip install "git+https://github.com/tafreeman/executionkit.git"
@@ -59,7 +60,8 @@ cd executionkit
 python -m pip install -e ".[dev,docs]" pip-audit
 ```
 
-[Contributing](../contributing.md) lists the checks to run.
+Before you send a change, see [Contributing](../contributing.md) for the checks
+to run.
 
 ## Next
 

@@ -6,7 +6,7 @@ tags:
 
 # Pipe (Composition)
 
-`pipe()` chains patterns into a sequence. Each step's `value` is converted to a string and used as the prompt for the next. Costs accumulate, and an optional shared `max_budget` is forwarded to every step as `max_cost=`.
+`pipe()` chains several patterns into a sequential composition, in which the `value` produced by each step is converted to a string and becomes the prompt for the next one. Execution costs accumulate across the chain, and an optional shared `max_budget` is forwarded to every step as `max_cost=`.
 
 ## When to use / when not to use
 
@@ -75,8 +75,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`functools.partial` binds settings to one step. `pipe()` also filters its
-shared keyword arguments to names accepted by each step.
+In this example, `functools.partial` binds configuration arguments to one
+specific step. `pipe()` also filters its shared keyword arguments, so each step
+receives only the parameter names that it accepts.
 
 ## Parameters
 
@@ -97,7 +98,7 @@ shared keyword arguments to names accepted by each step.
 
 ## Budget arithmetic
 
-When `max_budget` is set, `pipe` computes `remaining = max_budget - total_cost` after each step and passes that as `max_cost=` to the next:
+When `max_budget` is configured, `pipe` computes `remaining = max_budget - total_cost` after each step and passes that remaining allowance to the following step as `max_cost=`:
 
 | Field convention | Meaning |
 |------------------|---------|
@@ -107,24 +108,24 @@ When `max_budget` is set, `pipe` computes `remaining = max_budget - total_cost` 
 
 So a single
 `max_budget=TokenUsage(input_tokens=10_000, output_tokens=2_000, llm_calls=20)`
-passes the remaining values to each step. One response can take a token total
-past its limit before the next step is blocked; see
+passes the remaining values to each successive step. A single response can take
+a token total past its limit before the next step is blocked, as explained in
 [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Cost characteristics
 
-- **Sum of step costs.** `pipe()` adds no LLM calls of its own, and steps run
-  sequentially.
+- **Sum of step costs.** `pipe()` introduces no additional LLM calls of its own,
+  and the steps execute sequentially.
 - **Errors propagate with cumulative cost.** If a step raises
-  `ExecutionKitError`, `pipe` adds `total_cost` to the exception's `.cost`
-  before re-raising.
+  `ExecutionKitError`, `pipe` adds `total_cost` to the `.cost` attribute of the
+  exception before re-raising it.
 - **Unknown shared keywords may be dropped.** If a step does not accept
-  `**kwargs`, `pipe` forwards only names in its inspected signature. Validate
-  custom step configuration in tests.
+  `**kwargs`, `pipe` forwards only the parameter names found in its inspected
+  signature, so validate custom step configuration in your tests.
 
 ## Empty chain
 
-`pipe(provider, prompt)` with no steps returns `PatternResult(value=prompt)` with zero cost — useful as a no-op default.
+Calling `pipe(provider, prompt)` without any steps returns `PatternResult(value=prompt)` with zero cost, which makes it a useful no-op default.
 
 ## Source
 
