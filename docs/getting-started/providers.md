@@ -9,11 +9,13 @@ Content-Type: application/json
 ```
 
 The request and response use the OpenAI chat-completions shape. The endpoint
-must return a `choices` array with message content and may return OpenAI- or
+must return a `choices` array with message content. It may return OpenAI- or
 Anthropic-style token-usage fields.
 
 ExecutionKit does not discover models or translate native provider formats.
-Choose a model supported by the endpoint and test the features you need.
+Choose a model the endpoint supports and test the features you need. Do not
+assume an endpoint supports tools or streaming because it supports basic chat
+completions.
 
 ## OpenAI
 
@@ -125,17 +127,10 @@ custom `LLMProvider` for the native API.
 
 ## Provider options
 
-| Parameter | Default | Meaning |
-|---|---:|---|
-| `base_url` | required | URL before `/chat/completions`. Must use `http` or `https`. |
-| `model` | required | Model ID sent in every request. |
-| `api_key` | `""` | Bearer token. An empty value omits the authorization header. |
-| `default_temperature` | `0.7` | Used when a call does not supply `temperature`. |
-| `default_max_tokens` | `4096` | Used when a call does not supply `max_tokens`. |
-| `timeout` | `120.0` | Per-request timeout in seconds. |
-
-Pattern-level `temperature` and `max_tokens` values override the provider
-defaults.
+`base_url` and `model` are required. `api_key`, `default_temperature`,
+`default_max_tokens`, and `timeout` are optional. Defaults and meanings are in
+the [configuration reference](../api/configuration.md#provider). Pattern-level
+`temperature` and `max_tokens` override the provider defaults.
 
 ## Connection lifecycle
 
@@ -148,8 +143,8 @@ async with Provider(
     result = await provider.complete([{"role": "user", "content": "Hello"}])
 ```
 
-When `httpx` is installed, `Provider` owns an `httpx.AsyncClient`. Leave the
-context or call `await provider.aclose()` to close it.
+With `httpx` installed, `Provider` owns an `httpx.AsyncClient`. Leave the
+`async with` block or call `await provider.aclose()` to close it.
 
 ## Custom provider
 
@@ -192,10 +187,9 @@ Read [Providers and responses](../api/adapters.md) for the exact interfaces.
 
 ## Security
 
-- Store keys outside source code.
-- Use HTTPS for remote endpoints.
+- Store keys outside source code, and use HTTPS for remote endpoints.
 - Treat `LLMResponse.raw` as unredacted provider data.
 - Apply an endpoint allowlist in the calling application when users can
   influence `base_url`.
-- Do not assume an endpoint supports tools or streaming because it supports
-  basic chat completions.
+
+See the [security policy](../security.md) for the full list.

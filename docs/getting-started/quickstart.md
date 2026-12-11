@@ -1,7 +1,7 @@
 # Quick start
 
-This guide runs a three-sample consensus call and then shows the return value,
-other patterns, and synchronous wrappers.
+Run a three-sample consensus call, then try the other patterns and the
+synchronous wrappers.
 
 ## 1. Install
 
@@ -63,7 +63,7 @@ Run it:
 python quickstart.py
 ```
 
-The exact token counts depend on the endpoint. A typical result has this shape:
+Token counts depend on the endpoint. The output has this shape:
 
 ```text
 FR
@@ -74,10 +74,9 @@ TokenUsage(input_tokens=..., output_tokens=..., llm_calls=3)
 
 `llm_calls` counts dispatched attempts. A retry increases the count.
 
-When the `httpx` extra is installed, the async context manager closes its
-connection pool. With the standard-library transport there is no persistent
-client, but using the same context-manager form keeps application code
-consistent.
+With the `httpx` extra, leaving the `async with` block closes the connection
+pool. The standard-library transport has no persistent client, but the same
+form keeps your code portable.
 
 ## 3. Use a local endpoint
 
@@ -90,7 +89,7 @@ provider = Provider(
 )
 ```
 
-No API key is needed for a default local Ollama installation. See
+A default local Ollama install needs no API key. See
 [Provider setup](providers.md) for other endpoints and their limits.
 
 ## 4. Choose another pattern
