@@ -1,8 +1,8 @@
 # Evaluation
 
-ExecutionKit's eval helpers run a function, check its result, and return
-structured pass/fail data. They do not choose datasets, define product quality,
-or make model results repeatable.
+The eval helpers run a function, check its result, and return structured
+pass/fail data. They do not choose datasets, define product quality, or make
+model results repeatable.
 
 ## Run repeatable cases
 
@@ -41,10 +41,8 @@ assert report.passed
 | Non-empty string | Fail with that string as the reason |
 
 An exception in `run` or `check` becomes a failed `EvalResult`. The remaining
-cases still run.
-
-For repeatable cases, use `MockProvider` or pure functions and require
-`report.passed`.
+cases still run. For repeatable cases, use `MockProvider` or pure functions and
+require `report.passed`.
 
 ## Use an accuracy threshold
 
@@ -123,8 +121,8 @@ When the enable flag is absent, the helper returns `None`. When it is set,
 missing base URL or model values raise `ValueError`.
 
 Keep live checks separate from required repeatable checks. A live run can fail
-because of endpoint availability, rate limits, model changes, or sampling
-variation even when package behavior is unchanged.
+from endpoint outages, rate limits, model changes, or sampling variation even
+when package behavior is unchanged.
 
 ## Repository eval tiers
 
@@ -143,16 +141,11 @@ additional evidence; they are not proof of general model quality.
 
 ## Build useful cases
 
-A good eval case states:
-
-- the behavior being checked;
-- the input and relevant configuration;
-- the expected result or failure mode;
-- why the check is stable; and
-- which change should cause it to fail.
-
-Avoid checks that only assert that a non-empty string was returned. Prefer
-exact values, bounded invariants, metadata, error types, or application rules.
+A good eval case states the behavior being checked, the input and relevant
+configuration, the expected result or failure mode, why the check is stable,
+and which change should make it fail. Avoid checks that only assert a
+non-empty string came back. Prefer exact values, bounded invariants, metadata,
+error types, or application rules.
 
 ## Related
 

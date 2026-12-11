@@ -58,43 +58,31 @@ The server supports the `tools` capability over stdio. It does not advertise:
 
 ### Protocol revisions
 
-It recognizes MCP protocol revisions `2024-11-05`, `2025-03-26`, `2025-06-18`,
-and `2025-11-25`, preferring `2025-11-25`. A client that proposes one of those
-gets it echoed back; any other proposal is answered with `2025-11-25`.
+The server recognizes MCP protocol revisions `2024-11-05`, `2025-03-26`,
+`2025-06-18`, and `2025-11-25`, and prefers `2025-11-25`. A client that
+proposes one of those gets it echoed back. Any other proposal is answered with
+`2025-11-25`.
 
 !!! note "New in 0.4.0: 2025-11-25 preference"
-    **0.3.0** already recognizes and prefers `2025-06-18` (it shipped as this
-    server's `PROTOCOL_VERSION` in that release). **0.4.0** adds `2025-11-25`
-    support and makes it the new preferred version; `2025-06-18` remains
-    recognized but is no longer preferred. See the `[0.4.0]` section of
-    [CHANGELOG.md](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23).
+    0.3.0 preferred `2025-06-18`. 0.4.0 added `2025-11-25` and made it the
+    preferred revision. `2025-06-18` is still recognized.
 
-These are the handshake-based revisions — the ones built on `initialize` plus
-`notifications/initialized`. `2025-11-25` is the newest of them, and everything
-it added that could reach a tools-only stdio server is optional or gated behind
-a client capability this server never requests, so it is implemented rather
-than merely claimed.
-
-The server does **not** implement revision `2026-07-28` or later. That revision
-removed the handshake and the session: each request carries its own version in
-`_meta`, servers must implement a `server/discover` RPC, and an unsupported
-version must be rejected with `UnsupportedProtocolVersionError` (`-32022`).
-None of that is implemented here, so `2026-07-28` is deliberately absent from
-the accepted set — advertising it would be a false capability claim.
-
-A `2026-07-28` client still interoperates safely. The spec has such clients
-probe with `server/discover` and treat any unrecognized error as proof of a
-handshake-era server; this server answers that probe with a JSON-RPC error and
-refuses `tools/call` until `initialize` has succeeded, which is exactly the
-deterministic signal the probe expects before it falls back to `initialize`.
+These are the handshake-based revisions, built on `initialize` plus
+`notifications/initialized`. The server does **not** implement revision
+`2026-07-28` or later. That revision removed the handshake and requires a
+`server/discover` RPC and per-request versioning, none of which exist here, so
+the server does not accept it. A `2026-07-28` client still falls back safely:
+it probes with `server/discover`, the server answers with a JSON-RPC error and
+refuses `tools/call` until `initialize` succeeds, and the client treats that
+as a handshake-era server.
 
 JSON-RPC parse, request, method, and parameter errors use the standard error
 codes. Tool execution failures use MCP tool results with `isError: true`.
 
 ## Client configuration shape
 
-MCP clients use different configuration files, but the process definition has
-this general shape:
+MCP clients use different configuration files. The process definition has this
+general shape:
 
 ```json
 {
@@ -117,9 +105,8 @@ The server intentionally exposes a smaller surface than the library API:
 
 - no remote transport is opened;
 - no arbitrary Python tool is accepted over the protocol;
-- numeric tool arguments are bounded;
-- provider configuration comes from the server process environment; and
-- missing configuration becomes a tool error rather than a crash.
+- numeric tool arguments are bounded; and
+- provider configuration comes from the server process environment.
 
 The backing model still receives prompts supplied by the MCP client. Apply
 normal endpoint access controls and logging rules.
