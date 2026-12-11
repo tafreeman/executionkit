@@ -6,7 +6,7 @@ tags:
 
 # Consensus
 
-`consensus()` runs **N independent completions in parallel** with the same prompt at higher temperature, normalizes whitespace, and votes on the result. The winning response is returned with an `agreement_ratio` score so the caller can gate on confidence.
+`consensus()` runs **N independent completions in parallel** with the same prompt, normalizes whitespace, and votes on the result. It returns the winning response with an `agreement_ratio` score, so you can gate on confidence.
 
 ## When to use / when not to use
 
@@ -95,14 +95,11 @@ asyncio.run(main())
 
 ## Cost characteristics
 
-- **`O(num_samples)` LLM calls.** All calls are issued concurrently up to `max_concurrency`.
-- **Concurrent.** Calls run concurrently up to `max_concurrency`; provider
-  queuing and rate limits still affect elapsed time.
-- **Call-budget enforcement is safe within one asyncio event loop.**
-  `checked_complete` reserves the call slot before awaiting, so concurrent
-  samples cannot claim the same slot. Retries count as new attempts.
-- **Token budgets are pre-dispatch checks.** A completed response can take the
-  recorded total past a token limit; the next call is then blocked.
+- **`O(num_samples)` LLM calls**, issued concurrently up to `max_concurrency`.
+  Provider queuing and rate limits still affect elapsed time.
+- **Retries count as new attempts.** Call budgets are strict within one asyncio
+  event loop, and token budgets are pre-dispatch checks. See
+  [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Errors
 
@@ -112,13 +109,13 @@ asyncio.run(main())
 | `ConsensusFailedError` | `strategy="unanimous"` and responses differ. |
 | `BudgetExhaustedError` | `max_cost` exceeded mid-sample. Raised as a plain exception even when several samples trip the budget at once; the `ExceptionGroup` is kept as `__cause__`. |
 | `RateLimitError` / `ProviderError` | Bubbled from `Provider.complete` after retry exhaustion. |
-| `ExceptionGroup` | Two or more concurrent samples failed (for example, several hit `max_cost` at once). It holds each error. Exactly one failure is raised on its own, not wrapped. Catch both cases with `except* BudgetExhaustedError:`. |
+| `ExceptionGroup` | Two or more concurrent samples failed with different errors and none was a `BudgetExhaustedError`. It holds each error. One failure, or several of the same type, is raised as that error itself, with any group as `__cause__`. |
 
 ## Tips
 
-- **Whitespace is normalized for voting** (`re.sub(r"\s+", " ", text.strip())`). Two responses differing only in trailing newlines count as identical. The original (un-normalized) winning string is returned.
+- **Whitespace is normalized for voting** (`re.sub(r"\s+", " ", text.strip())`). Responses that differ only in whitespace count as identical. The original (un-normalized) winning string is returned.
 - Choose `temperature` for the endpoint and task. More variation can expose
-  disagreement, but it can also reduce the chance of a clear winner.
+  disagreement, but can also leave no clear winner.
 - **Constrain the answer space** in the prompt ("answer with exactly one of: …"). Free-form responses rarely vote cleanly.
 - **Gate on `agreement_ratio`** before trusting the answer:
 

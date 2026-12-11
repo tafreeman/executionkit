@@ -6,7 +6,7 @@ tags:
 
 # Pipe (Composition)
 
-`pipe()` chains reasoning patterns into a sequence. The `value` of each step is converted to a string and used as the prompt for the next. Costs accumulate, and an optional shared `max_budget` is forwarded to every step as `max_cost=`.
+`pipe()` chains patterns into a sequence. Each step's `value` is converted to a string and used as the prompt for the next. Costs accumulate, and an optional shared `max_budget` is forwarded to every step as `max_cost=`.
 
 ## When to use / when not to use
 
@@ -105,20 +105,22 @@ When `max_budget` is set, `pipe` computes `remaining = max_budget - total_cost` 
 | `> 0` | Tokens / calls still available. |
 | `-1` | Field was limited and is now exhausted. (Not `0`, to avoid being misread as "unlimited".) |
 
-This means a single
+So a single
 `max_budget=TokenUsage(input_tokens=10_000, output_tokens=2_000, llm_calls=20)`
-passes the remaining values to each step. Call limits are reserved before
-dispatch. Token limits are checked against completed responses, so one response
-can take a token total past its limit before the next step is blocked.
+passes the remaining values to each step. One response can take a token total
+past its limit before the next step is blocked; see
+[Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Cost characteristics
 
-- **Sum of step costs.** No additional LLM calls beyond what the steps themselves make.
-- **Sequential by definition** — each step's input is the previous step's output.
-- **Errors propagate with cumulative cost.** If a step raises `ExecutionKitError`, `pipe` adds `total_cost` to the exception's `.cost` before re-raising.
+- **Sum of step costs.** `pipe()` adds no LLM calls of its own, and steps run
+  sequentially.
+- **Errors propagate with cumulative cost.** If a step raises
+  `ExecutionKitError`, `pipe` adds `total_cost` to the exception's `.cost`
+  before re-raising.
 - **Unknown shared keywords may be dropped.** If a step does not accept
-  `**kwargs`, `pipe` forwards only names present in its inspected signature.
-  Validate custom step configuration in tests.
+  `**kwargs`, `pipe` forwards only names in its inspected signature. Validate
+  custom step configuration in tests.
 
 ## Empty chain
 

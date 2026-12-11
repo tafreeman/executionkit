@@ -96,7 +96,7 @@ Both placeholders are **required**. A `ValueError` is raised at call time if eit
 
 ## Empty inputs
 
-When `inputs` is empty the map phase is skipped entirely. The reduce step is still called once with `{mapped_outputs}` replaced by an empty string, allowing the reduce prompt to handle the zero-item case gracefully.
+When `inputs` is empty the map phase is skipped. The reduce step still runs once, with `{mapped_outputs}` replaced by an empty string, so the reduce prompt can handle the zero-item case.
 
 ```python
 result = await map_reduce(
@@ -120,12 +120,13 @@ result = await map_reduce(
 ## Cost characteristics
 
 - **At least `map_count + 1` LLM calls.** Retries can increase the count. Map
-  calls run concurrently up to `max_concurrency`; the reduce call starts after
-  all map calls succeed.
-- **Reduce prompt grows with N.** Each map output is appended to the reduce prompt. For large N or verbose map outputs, monitor `result.cost.input_tokens`.
-- **Call-budget reservations are safe within one asyncio event loop.**
-  Concurrent map calls cannot claim the same remaining call slot. Token limits
-  are pre-dispatch checks and may be crossed by the final successful response.
+  calls run concurrently up to `max_concurrency`. The reduce call starts only
+  after every map call succeeds; if any map call fails, the pattern fails.
+- **The reduce prompt grows with N.** Each map output is appended to it. For
+  large N or verbose map outputs, monitor `result.cost.input_tokens`.
+- **Budgets:** call slots are reserved before dispatch and token limits are
+  pre-dispatch checks. See
+  [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Errors
 
@@ -134,7 +135,7 @@ result = await map_reduce(
 | `ValueError` | `max_concurrency < 1`, `max_tokens < 1`, or missing template placeholder. |
 | `BudgetExhaustedError` | `max_cost` exceeded during map or reduce phase. Raised as a plain exception even when several map calls trip the budget at once; the `ExceptionGroup` is kept as `__cause__`. |
 | `RateLimitError` / `ProviderError` | Bubbled from `Provider.complete` after retry exhaustion. |
-| `ExceptionGroup` | Two or more concurrent map calls failed (for example, several hit `max_cost` at once). It holds each error. Exactly one failure is raised on its own, not wrapped. Catch both cases with `except* BudgetExhaustedError:`. |
+| `ExceptionGroup` | Two or more concurrent map calls failed with different errors and none was a `BudgetExhaustedError`. It holds each error. One failure, or several of the same type, is raised as that error itself, with any group as `__cause__`. |
 
 ## Source
 
