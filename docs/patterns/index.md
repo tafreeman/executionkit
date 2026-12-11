@@ -1,7 +1,8 @@
 # Patterns overview
 
-ExecutionKit provides six async call patterns. Each takes a provider and
-returns `PatternResult`.
+ExecutionKit provides six asynchronous call patterns, and each one takes a
+provider and returns a `PatternResult`. The following table helps you choose the
+pattern that fits your task.
 
 | Pattern | Choose it when | Model-call shape |
 |---|---|---|
@@ -12,7 +13,7 @@ returns `PatternResult`.
 | [Pipe](pipe.md) | Each step can use the previous result as its next prompt. | Sum of the step costs. |
 | [Map-reduce](map-reduce.md) | Independent inputs need the same operation before one combined result. | One call per input, then one reduce call. |
 
-Retries can increase every model-call count in the table.
+Retries can increase any of the model-call counts shown in the table.
 
 ## Decision guide
 
@@ -37,9 +38,9 @@ flowchart TD
     M -- "yes, without branching" --> N["pipe"]
 ```
 
-Use ordinary async Python when you need branching or when later work needs
-several earlier outputs. `pipe()` intentionally passes only the string form of
-the previous value.
+Use ordinary asynchronous Python when you need conditional branching, or when
+later work depends on several earlier outputs. `pipe()` intentionally passes
+only the string representation of the previous value.
 
 ## Return contract
 
@@ -50,12 +51,12 @@ Every pattern returns a `PatternResult`:
 - `cost` is `TokenUsage(input_tokens, output_tokens, llm_calls)`.
 - `metadata` is a read-only mapping with keys listed on the pattern page.
 
-`llm_calls` counts dispatched attempts, including retries. Token counts come
-from successful provider responses.
+The `llm_calls` field counts dispatched attempts, including retries, whereas the
+token counts come only from successful provider responses.
 
 ## Shared controls
 
-Most call patterns accept:
+Most call patterns accept the following configuration parameters:
 
 | Parameter | Meaning |
 |---|---|
@@ -65,24 +66,25 @@ Most call patterns accept:
 | `retry` | `RetryConfig` for retryable provider errors. |
 | `trace` | Sync or async callback receiving `TraceEvent`. |
 
-Some patterns also accept `on_checkpoint` callbacks. These callbacks expose
-progress state but do not persist it; storage belongs to the caller.
+Some patterns also accept `on_checkpoint` callbacks. These callbacks expose the
+progress state but do not persist it, so storage is the responsibility of the
+caller.
 
-Read [Execution controls](../guides/execution-controls.md) before relying on
-budgets: call-count limits are strict within one asyncio event loop, but a
-completed response can take a token total past its pre-dispatch limit.
+Read [Execution controls](../guides/execution-controls.md) before you rely on
+budgets. Call-count limits are enforced strictly within one asyncio event loop,
+but a completed response can take a token total past its pre-dispatch limit.
 
 ## Synchronous wrappers
 
-Each pattern has a package-root wrapper named `<pattern>_sync`, such as
-`consensus_sync` and `map_reduce_sync`. The wrappers call `asyncio.run()`, so
-use the async functions inside notebooks, async web handlers, or any other
-active event loop.
+Each pattern has a synchronous wrapper at the package root named
+`<pattern>_sync`, such as `consensus_sync` and `map_reduce_sync`. Because these
+wrappers call `asyncio.run()`, use the asynchronous functions inside notebooks,
+async web handlers, or any other environment with an active event loop.
 
 ## Exceptions
 
-Provider failures derive from `LLMError`. Pattern failures derive from
-`PatternError`. Both derive from `ExecutionKitError` and carry partial `cost`
-and `metadata`.
+Provider failures derive from `LLMError`, and pattern failures derive from
+`PatternError`. Both of these derive from `ExecutionKitError` and carry partial
+`cost` and `metadata` information.
 
 See [Execution helper API](../api/execution.md#exceptions).

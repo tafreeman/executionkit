@@ -6,7 +6,7 @@ tags:
 
 # Consensus
 
-`consensus()` runs **N independent completions in parallel** with the same prompt, normalizes whitespace, and votes on the result. It returns the winning response with an `agreement_ratio` score, so you can gate on confidence.
+`consensus()` runs **N independent completions in parallel** with the same prompt, normalizes the whitespace in each response, and then votes on the results. It returns the winning response with an `agreement_ratio` score, so your application can apply a confidence threshold before accepting the answer.
 
 ## When to use / when not to use
 
@@ -95,10 +95,11 @@ asyncio.run(main())
 
 ## Cost characteristics
 
-- **`O(num_samples)` LLM calls**, issued concurrently up to `max_concurrency`.
-  Provider queuing and rate limits still affect elapsed time.
-- **Retries count as new attempts.** Call budgets are strict within one asyncio
-  event loop, and token budgets are pre-dispatch checks. See
+- **`O(num_samples)` LLM calls**, which are issued concurrently up to
+  `max_concurrency`. Provider queuing and rate limits still affect the elapsed
+  time.
+- **Retries count as new attempts.** Call budgets are enforced strictly within
+  one asyncio event loop, and token budgets are pre-dispatch checks. See
   [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Errors
@@ -113,10 +114,10 @@ asyncio.run(main())
 
 ## Tips
 
-- **Whitespace is normalized for voting** (`re.sub(r"\s+", " ", text.strip())`). Responses that differ only in whitespace count as identical. The original (un-normalized) winning string is returned.
-- Choose `temperature` for the endpoint and task. More variation can expose
-  disagreement, but can also leave no clear winner.
-- **Constrain the answer space** in the prompt ("answer with exactly one of: …"). Free-form responses rarely vote cleanly.
+- **Whitespace is normalized for voting** (`re.sub(r"\s+", " ", text.strip())`), so responses that differ only in whitespace count as identical. The function returns the original (un-normalized) winning string.
+- Choose a `temperature` that suits the endpoint and the task. Greater variation can expose
+  disagreement between samples, but it can also leave no clear winner.
+- **Constrain the answer space** in the prompt ("answer with exactly one of: …"), because free-form responses rarely produce a clean vote.
 - **Gate on `agreement_ratio`** before trusting the answer:
 
   ```python

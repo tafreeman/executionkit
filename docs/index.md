@@ -1,7 +1,7 @@
 # ExecutionKit
 
-ExecutionKit is an async Python library for common LLM call patterns and small
-in-process workflows. It provides:
+ExecutionKit is an async Python library for common LLM call patterns and for
+small workflows that run inside your own process. It provides:
 
 - six bounded call patterns;
 - an HTTP client for OpenAI-compatible chat-completions endpoints;
@@ -65,8 +65,8 @@ FR
 TokenUsage(input_tokens=..., output_tokens=..., llm_calls=3)
 ```
 
-See [Installation](getting-started/installation.md) for optional extras and
-[Provider setup](getting-started/providers.md) for other endpoints.
+For optional extras, see [Installation](getting-started/installation.md). If you
+use a different endpoint, see [Provider setup](getting-started/providers.md).
 
 ## Choose a pattern
 
@@ -79,20 +79,22 @@ See [Installation](getting-started/installation.md) for optional extras and
 | Pass one result into the next pattern | `pipe()` | [Pipe](patterns/pipe.md) |
 | Process independent inputs, then combine them | `map_reduce()` | [Map-reduce](patterns/map-reduce.md) |
 
-All six functions are async. Each returns a `PatternResult` with:
+All six functions are async, and each one returns a `PatternResult` with these
+fields:
 
 - `value`: the output;
 - `score`: an optional pattern-specific score;
 - `cost`: input tokens, output tokens, and dispatched model-call attempts; and
 - `metadata`: a read-only mapping documented by the pattern.
 
-Matching `_sync` wrappers are available for code that does not already run an
-event loop.
+If your code does not already run an event loop, you can use the matching
+`_sync` wrappers instead.
 
 ## Understand the limits
 
-ExecutionKit makes specific guarantees, not general claims about model quality.
-Read the pattern page before choosing defaults for production code.
+ExecutionKit makes specific guarantees rather than general claims about model
+quality, so read the pattern page before you choose defaults for production
+code.
 
 - `consensus()` compares normalized response text. It does not judge meaning.
 - `refine_loop()` is only as useful as its evaluator. The built-in evaluator
@@ -126,7 +128,8 @@ Read the pattern page before choosing defaults for production code.
 | Observe calls and steps | `TraceEvent`, `TraceCallback` |
 | Run repeatable checks | `EvalCase`, `EvalReport` |
 
-Start with [Execution controls](guides/execution-controls.md),
+To learn how these work, start with
+[Execution controls](guides/execution-controls.md),
 [Workflows and approvals](guides/workflows.md),
 [Evaluation](guides/evaluation.md), and [Streaming](guides/streaming.md).
 
@@ -140,9 +143,9 @@ Start with [Execution controls](guides/execution-controls.md),
 - [Claude Agent SDK](integrations/claude-agent-sdk.md): reaches Claude through
   a Claude subscription sign-in instead of an API key.
 
-Optional extras add connection pooling, full JSON Schema validation, or
-OpenTelemetry API spans. Without them, the package uses its standard-library
-path.
+You can also install optional extras for connection pooling, full JSON Schema
+validation, or OpenTelemetry API spans. Without them, the package uses its
+standard-library path.
 
 ## Package boundary
 

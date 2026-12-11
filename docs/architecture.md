@@ -1,9 +1,9 @@
 # Architecture
 
-ExecutionKit is an in-process Python library: bounded LLM call patterns,
-provider transport, usage accounting, and small coordination helpers. The
-calling application owns persistence, scheduling, identity, authorization, and
-user interfaces.
+ExecutionKit is an in-process Python library that provides bounded LLM call
+patterns, provider transport, usage accounting, and small coordination helpers.
+Persistence, scheduling, identity, authorization, and user interfaces remain the
+responsibility of the calling application.
 
 ## Package boundaries
 
@@ -22,9 +22,9 @@ flowchart TD
     Public --> MCP["MCP stdio server"]
 ```
 
-Dependencies point downward. The engine does not select providers or own
-application state. Patterns use the provider protocols, not the concrete HTTP
-client.
+Dependencies in this diagram point downward. The engine does not select
+providers or own application state, and the patterns depend on the provider
+protocols rather than on the concrete HTTP client.
 
 ## Module map
 
@@ -89,7 +89,8 @@ MCP modules:
 
 ## Pattern call lifecycle
 
-A normal pattern call follows this order:
+A normal pattern call executes the following steps in order, from argument
+validation to trace events and checkpoints:
 
 1. Validate pattern arguments.
 2. Build provider messages.
@@ -99,32 +100,33 @@ A normal pattern call follows this order:
 6. Continue the pattern or build a `PatternResult`.
 7. Emit trace events and checkpoints at documented boundaries.
 
-Retry attempts repeat steps 3 through 5. A failed attempt therefore consumes a
-call slot. It normally adds no token usage because the provider did not return
-usage.
+Retry attempts repeat steps 3 through 5, so each failed attempt consumes a call
+slot. A failed attempt normally adds no token usage, because the provider did
+not return any usage information.
 
 ## Concurrency and accounting
 
-Concurrent pattern calls share one `CostTracker` inside the pattern. The budget
-check and call reservation happen with no `await` between them, so coroutines
-on one event loop cannot race past the call limit. Token fields are
-pre-dispatch checks: a response can cross a token limit because its usage is
+Concurrent calls within a pattern share one `CostTracker`. The budget check and
+the call reservation happen with no `await` between them, so coroutines on one
+event loop cannot race past the call limit. Token fields are enforced as
+pre-dispatch checks. A response can cross a token limit, because its usage is
 known only after it completes, and the next call is then blocked. See
 [Execution controls](guides/execution-controls.md#call-and-token-budgets).
 
 `CostTracker`, `TokenBucket`, `Kit`, and workflow state are not safe for
-concurrent access from multiple operating-system threads. Use separate
-instances or add application-level locking.
+concurrent access from multiple operating-system threads. Use a separate
+instance in each thread, or add application-level locking.
 
-`Kit(rate_limiter=...)` takes one token per top-level Kit method.
-`RetryConfig(rate_limit_strategy=...)` takes one token per provider attempt.
-Use the setting that matches the limit you are enforcing.
+For rate limiting, `Kit(rate_limiter=...)` takes one token per top-level Kit
+method, while `RetryConfig(rate_limit_strategy=...)` takes one token per
+provider attempt. Use the configuration that matches the limit you are
+enforcing.
 
 ## Provider boundary
 
-`LLMProvider` requires one async `complete()` method. `ToolCallingProvider`
-adds an explicit tool-support marker. `StreamingProvider` adds `stream()`,
-which returns an async iterator.
+The `LLMProvider` protocol requires a single async `complete()` method.
+`ToolCallingProvider` extends it with an explicit tool-support marker, and
+`StreamingProvider` adds a `stream()` method that returns an async iterator.
 
 The concrete `Provider`:
 
@@ -135,43 +137,43 @@ The concrete `Provider`:
 - uses `httpx` when installed and falls back to `urllib`; and
 - does not translate native provider request formats.
 
-Provider and model compatibility remain configuration concerns. The transport
-does not discover model capabilities.
+Provider and model compatibility remain configuration concerns, because the
+transport does not discover model capabilities.
 
 ## Tool execution boundary
 
 `react_loop()` treats model-requested tool calls as untrusted input. It rejects
-duplicate tool names at start, validates arguments (full JSON Schema when
-`jsonschema` is installed), asks the configured `ApprovalGate`, applies a
-timeout, runs calls from one round concurrently, and truncates observations
-before adding them to history. These checks do not replace authorization
-inside a tool. See [ReAct tool loop](patterns/react-loop.md) and the
-[security policy](security.md).
+duplicate tool names at start and validates arguments, using full JSON Schema
+when `jsonschema` is installed. It then asks the configured `ApprovalGate`,
+applies a timeout, runs calls from one round concurrently, and truncates each
+observation before adding it to the history. These checks do not replace
+authorization inside a tool. See [ReAct tool loop](patterns/react-loop.md) and
+the [security policy](security.md).
 
 ## State, checkpoints, and resume
 
-Pattern checkpoints are observation callbacks. Exceptions they raise are logged
-and do not stop the pattern.
+Pattern checkpoints are observation callbacks, so any exception they raise is
+logged and does not stop the pattern.
 
-Workflow checkpoints hold completed outputs and accumulated usage after each
-ready batch. The caller provides the persistence function. A resumed workflow
-skips step names already in `checkpoint.outputs`, and exceptions from the
-workflow checkpoint callback propagate to the caller. See
+Workflow checkpoints hold the completed outputs and accumulated usage after each
+ready batch, and the caller provides the persistence function. A resumed
+workflow skips the step names that are already in `checkpoint.outputs`.
+Exceptions from the workflow checkpoint callback propagate to the caller. See
 [Workflows and approvals](guides/workflows.md#save-and-resume).
 
 Checkpoint data can contain prompts, outputs, tool observations, and
-application context. The caller owns access control, encryption, retention,
-and schema migration.
+application context. The caller is therefore responsible for access control,
+encryption, retention, and schema migration.
 
 ## Value and mutation model
 
-Public result types use frozen, slotted dataclasses. Field reassignment is
-blocked, and metadata created by the library is generally wrapped in
+Public result types are implemented as frozen, slotted dataclasses. They block
+field reassignment, and metadata created by the library is generally wrapped in
 `MappingProxyType`.
 
-This is shallow immutability. A caller-supplied nested list or mapping can
-remain mutable after it is placed inside another value. Copy untrusted mutable
-inputs when a stable snapshot is required.
+This provides only shallow immutability, so a caller-supplied nested list or
+mapping can remain mutable after it is placed inside another value. Copy
+untrusted mutable inputs when you require a stable snapshot.
 
 Stateful helpers are intentionally mutable:
 
@@ -181,12 +183,12 @@ Stateful helpers are intentionally mutable:
 
 ## Errors
 
-All library exceptions derive from `ExecutionKitError` and can carry partial
-`cost` and diagnostic `metadata`. The hierarchy is in the
-[execution helper API](api/execution.md#exceptions).
+All library exceptions derive from `ExecutionKitError`, and they can carry
+partial `cost` and diagnostic `metadata`. The complete exception hierarchy is
+documented in the [execution helper API](api/execution.md#exceptions).
 
-Retry behavior is type-based. By default, `RateLimitError` and `ProviderError`
-are retryable; `PermanentError` is not.
+Retry behavior is determined by exception type. By default, `RateLimitError` and
+`ProviderError` are retryable, and `PermanentError` is not.
 
 ## Extension rules
 
@@ -200,5 +202,5 @@ are retryable; `PermanentError` is not.
 - Put branching, persistence, identity, and business authorization in the
   application.
 
-Architecture changes that alter these boundaries should include an ADR in
-[`docs/adr/`](adr/README.md).
+Architecture changes that alter these boundaries should include an architecture
+decision record (ADR) in [`docs/adr/`](adr/README.md).

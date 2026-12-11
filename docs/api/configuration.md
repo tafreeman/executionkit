@@ -1,8 +1,9 @@
 # Configuration reference
 
-Public defaults that affect provider calls, retries, pacing, budgets, sessions,
-and workflows. Each pattern's parameters and defaults are in the Parameters
-table on its own [pattern page](../patterns/index.md).
+This reference lists the public configuration defaults that affect provider
+calls, retries, pacing, budgets, sessions, and workflows. For the parameters of
+an individual pattern, see the Parameters table on its own
+[pattern page](../patterns/index.md).
 
 ## Provider
 
@@ -17,14 +18,14 @@ Provider(
 )
 ```
 
-- `base_url` must use `http` or `https`. The client appends
-  `/chat/completions` and does not follow redirects.
-- An empty `api_key` omits the authorization header.
-- `timeout` is per request, in seconds.
+- `base_url` must use `http` or `https`, and the client appends
+  `/chat/completions` to it and does not follow redirects.
+- An empty `api_key` means the client omits the authorization header.
+- `timeout` is the duration allowed for each individual request, in seconds.
 - `default_temperature` and `default_max_tokens` apply only when
-  `Provider.complete()` or `Provider.stream()` receives `None` for that
-  argument. Public patterns pass their own defaults, so set `temperature` and
-  `max_tokens` on the pattern call.
+  `Provider.complete()` or `Provider.stream()` receives `None` for the
+  corresponding argument. Public patterns pass their own defaults, so configure
+  `temperature` and `max_tokens` on the pattern call.
 
 ## RetryConfig
 
@@ -42,9 +43,9 @@ RetryConfig(
 )
 ```
 
-`max_retries` counts retries after the initial attempt. The default permits at
-most four attempts. Backoff uses full jitter between zero and the capped
-exponential delay.
+`max_retries` counts the retries after the initial attempt, so the default
+configuration permits at most four attempts. The backoff delay uses full jitter,
+which means a random value between zero and the capped exponential delay.
 
 !!! warning "Behavior change in 0.4.0: check your installed version"
     The paragraph above describes 0.4.0 and later. In **0.3.0 and earlier**,
@@ -60,9 +61,9 @@ exponential delay.
     `except ProviderError` that relied on that ceiling. See the
     [0.4.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23).
 
-`rate_limit_strategy` acquires one token before every provider attempt. After a
-`RateLimitError`, it applies the error's `retry_after` value before the next
-attempt.
+A configured `rate_limit_strategy` acquires one token before every provider
+attempt. After a `RateLimitError`, it also applies the `retry_after` value
+carried by the error before it permits the next attempt.
 
 ## TokenBucket
 
@@ -70,22 +71,24 @@ attempt.
 TokenBucket(rate: float, capacity: float)
 ```
 
-- `rate` is the number of tokens added per second and must be greater than zero.
-- `capacity` is the maximum burst size and must be at least one.
-- Each `acquire()` consumes one token.
-- The object is intended for one asyncio event loop and is not thread-safe.
+- `rate` is the number of tokens replenished per second, and it must be greater
+  than zero.
+- `capacity` is the maximum burst size, and it must be at least one.
+- Each call to `acquire()` consumes one token.
+- The object is intended for a single asyncio event loop and is not thread-safe.
 
-A bucket on `RetryConfig` controls individual provider attempts. A bucket on
-`Kit(rate_limiter=...)` controls top-level Kit method calls. They are separate
-limits.
+A bucket configured on `RetryConfig` controls individual provider attempts,
+whereas a bucket on `Kit(rate_limiter=...)` controls top-level Kit method calls,
+so the two limits are independent of each other.
 
 ## Call and token budgets
 
-Patterns accept `max_cost=TokenUsage(...)`; `pipe()` calls its shared budget
-`max_budget`. A zero field means unlimited. Call slots are reserved before
-dispatch, so the call count includes retries. Token totals are checked before
-dispatch, so a successful response can cross a token limit and the next call is
-then blocked. `CostTracker` and the budget code are not thread-safe. See
+Patterns accept a budget as `max_cost=TokenUsage(...)`, and `pipe()` calls its
+shared budget `max_budget`. A field set to zero means unlimited. Call slots are
+reserved before dispatch, so the recorded call count includes retries. Token
+totals are also checked before dispatch, which means a successful response can
+cross a token limit, and the next call is then blocked. `CostTracker` and the
+budget code are not thread-safe. See
 [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Pattern defaults
@@ -98,9 +101,10 @@ Each pattern page has a Parameters table with defaults:
 [map_reduce](../patterns/map-reduce.md#parameters), and
 [pipe](../patterns/pipe.md#parameters).
 
-For every pattern, `retry=None` means `DEFAULT_RETRY` and `max_cost=None`
-means no pattern budget. `structured(max_retries=...)` counts repair calls. It is separate from
-`RetryConfig.max_retries`, which handles transport and provider failures.
+For every pattern, `retry=None` selects `DEFAULT_RETRY`, and `max_cost=None`
+means that no pattern budget applies. The `structured(max_retries=...)` argument
+counts repair calls, so it is separate from `RetryConfig.max_retries`, which
+handles transport and provider failures.
 
 ## Session defaults
 
@@ -114,29 +118,33 @@ Kit(
 )
 ```
 
-`messages` is copied at construction. Only `turn()` reads and updates that
-conversation history. Other Kit methods are single-shot calls.
+The `messages` list is copied at construction, and only `turn()` reads and
+updates that conversation history. The other Kit methods are independent,
+single-shot calls.
 
-`stream_consensus()` and `stream_react_loop()` each stream one model
-generation. They do not vote or run tools. See [Streaming](../guides/streaming.md).
+`stream_consensus()` and `stream_react_loop()` each stream a single model
+generation, so they do not perform voting or tool execution. See
+[Streaming](../guides/streaming.md).
 
 ## Workflow and approval defaults
 
-`Workflow` has no process-wide settings. It runs all currently ready steps as
-one concurrent batch. `Workflow.run()` can receive an `initial_context`, a
-checkpoint callback, or a checkpoint to resume.
+`Workflow` has no process-wide configuration, and it runs all currently ready
+steps as one concurrent batch. `Workflow.run()` can receive an
+`initial_context`, a checkpoint callback, or a previously saved checkpoint from
+which to resume.
 
-`ApprovalGate` has no timeout unless `timeout_seconds` is set. Its default
-timeout policy is `"raise"`. The other policies are `"deny"` and `"approve"`;
-use `"approve"` only when fail-open behavior is an explicit application
-requirement.
+`ApprovalGate` applies no timeout unless `timeout_seconds` is set, and its
+default timeout policy is `"raise"`. The other two policies are `"deny"` and
+`"approve"`. Use `"approve"` only when fail-open behavior is an explicit
+application requirement.
 
 ## Live evaluation environment
 
 `live_provider_from_env()` returns `None` unless `EXECUTIONKIT_LIVE_EVAL=1` is
-set. It reads `EXECUTIONKIT_BASE_URL`, `EXECUTIONKIT_MODEL`, and optionally
-`EXECUTIONKIT_API_KEY`; see the
+set in the environment. When it is enabled, the helper reads
+`EXECUTIONKIT_BASE_URL`, `EXECUTIONKIT_MODEL`, and optionally
+`EXECUTIONKIT_API_KEY`, as described in the
 [Evaluation API](evaluation.md#live-provider-helper). Normal `Provider`
-construction does not read these variables.
+construction does not read these environment variables.
 
 For installation extras, see [Installation](../getting-started/installation.md#optional-extras).

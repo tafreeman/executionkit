@@ -6,8 +6,9 @@ tags:
 
 # Map-Reduce
 
-`map_reduce()` applies one prompt template to several inputs concurrently, then
-sends their outputs to one reduce prompt.
+`map_reduce()` applies a single prompt template to several independent inputs
+concurrently and then combines their outputs through one reduce prompt, which
+produces a single final answer.
 
 ## When to use / when not to use
 
@@ -80,7 +81,7 @@ asyncio.run(main())
 | `{item}` | `map_prompt_template` | Each input string in turn |
 | `{mapped_outputs}` | `reduce_prompt_template` | All map results joined by `\n\n---\n\n` |
 
-Both placeholders are **required**. A `ValueError` is raised at call time if either is absent.
+Both template placeholders are **required**, and the function raises a `ValueError` at call time if either one is absent.
 
 ## Parameters
 
@@ -96,7 +97,7 @@ Both placeholders are **required**. A `ValueError` is raised at call time if eit
 
 ## Empty inputs
 
-When `inputs` is empty the map phase is skipped. The reduce step still runs once, with `{mapped_outputs}` replaced by an empty string, so the reduce prompt can handle the zero-item case.
+When the `inputs` collection is empty, the function skips the map phase but still executes the reduce step once. It replaces `{mapped_outputs}` with an empty string, so your reduce prompt can handle the zero-item case.
 
 ```python
 result = await map_reduce(
@@ -119,13 +120,15 @@ result = await map_reduce(
 
 ## Cost characteristics
 
-- **At least `map_count + 1` LLM calls.** Retries can increase the count. Map
-  calls run concurrently up to `max_concurrency`. The reduce call starts only
-  after every map call succeeds; if any map call fails, the pattern fails.
-- **The reduce prompt grows with N.** Each map output is appended to it. For
-  large N or verbose map outputs, monitor `result.cost.input_tokens`.
-- **Budgets:** call slots are reserved before dispatch and token limits are
-  pre-dispatch checks. See
+- **At least `map_count + 1` LLM calls**, and retries can increase that number.
+  Map calls run concurrently up to `max_concurrency`. The reduce call starts
+  only after every map call succeeds, so if any map call fails, the whole
+  pattern fails.
+- **The reduce prompt grows with N**, because each map output is appended to it.
+  For a large number of inputs or verbose map outputs, monitor
+  `result.cost.input_tokens`.
+- **Budgets:** call slots are reserved before dispatch, and token limits are
+  enforced as pre-dispatch checks. See
   [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Errors

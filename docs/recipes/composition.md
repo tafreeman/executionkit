@@ -6,11 +6,11 @@ tags:
 
 # Compose pattern calls
 
-`pipe()` runs an unconditional sequence. It converts each step's `value` to a
-string and passes that string to the next step.
+`pipe()` executes an unconditional sequence of pattern calls, converting the
+`value` produced by each step to a string and passing it to the following step.
 
-The example extracts facts as JSON, then writes a short summary from those
-facts:
+The following example first extracts facts in JSON format and then generates a
+short summary from those extracted facts:
 
 ```python
 import asyncio
@@ -92,20 +92,22 @@ asyncio.run(main())
 
 ## What `pipe()` guarantees
 
-- Steps run in the supplied order with the same provider.
-- Shared keyword arguments are filtered against each step's signature.
+- Steps execute in the supplied order with the same provider.
+- Shared keyword arguments are filtered according to each step's signature.
 - `max_budget` becomes each step's remaining `max_cost`, and the final cost is
   the sum of all step costs.
 - An `ExecutionKitError` carries cumulative cost and the completed
   `step_costs`.
 
-Metadata keys and budget arithmetic are on the [Pipe](../patterns/pipe.md) page.
+The metadata keys and budget arithmetic are documented on the
+[Pipe](../patterns/pipe.md) page.
 
 ## When not to use a pipe
 
-Write a normal async function when a step can be skipped, repeated, routed to a
-different provider, or compensated after failure. Use `Workflow` when named
-steps have dependencies and independent ready steps should run concurrently.
+Write an ordinary asynchronous function instead when a step can be skipped,
+repeated, routed to a different provider, or compensated after a failure. Use
+`Workflow` when named steps have explicit dependencies and independent steps
+that are ready should execute concurrently.
 
-See [Workflows and approvals](../guides/workflows.md) for dependency-based
-execution.
+For dependency-based execution, see
+[Workflows and approvals](../guides/workflows.md).

@@ -1,7 +1,7 @@
 # Contributing to ExecutionKit
 
-Keep changes small enough to review, add tests for behavior changes, and update
-the documentation when a public contract changes.
+Keep each change small enough to review, add tests when behavior changes, and
+update the documentation when a public contract changes.
 
 ## Set up the repository
 
@@ -16,7 +16,7 @@ python -c "import executionkit; print(executionkit.__version__)"
 
 ## Run the required checks
 
-Run these from the repository root before opening a pull request:
+Before you open a pull request, run all of these checks from the repository root:
 
 ```bash
 python -m ruff check executionkit tests scripts
@@ -31,11 +31,11 @@ python -m mkdocs build --strict
 ```
 
 `pytest` enforces branch coverage through `pyproject.toml` and fails below 80
-percent. Focused test runs help while developing, but only the full suite
-checks that package-wide gate.
+percent. Focused test runs are helpful while you develop, but only the full
+suite checks that package-wide gate.
 
-Tests marked `live` skip unless `EXECUTIONKIT_LIVE_EVAL=1`. For an explicit
-no-network run:
+Tests marked `live` are skipped unless `EXECUTIONKIT_LIVE_EVAL=1` is set. If you
+want to be sure that a run uses no network, deselect them:
 
 ```bash
 python -m pytest -m "not live" -q
@@ -86,17 +86,17 @@ provider = MockProvider(responses=["first response", "second response"])
 
 ## Architecture boundaries
 
-ExecutionKit is an in-process library. Do not add dashboards, persistent
-schedulers, retrieval storage, a native provider-adapter matrix, or
-multi-agent coordination. Those belong in the calling application or a
-higher-level runtime.
+ExecutionKit is an in-process library, so do not add dashboards, persistent
+schedulers, retrieval storage, a native provider-adapter matrix, or multi-agent
+coordination. Those belong in the calling application or in a higher-level
+runtime.
 
 Read the [architecture guide](https://tafreeman.github.io/executionkit/architecture/)
 before changing a boundary between modules.
 
 ## Documentation rules
 
-Update the documentation in the same change when you alter:
+Update the documentation in the same change when you alter any of the following:
 
 - a public import, signature, default, return value, metadata key, or exception;
 - an environment variable or install extra;
@@ -104,22 +104,22 @@ Update the documentation in the same change when you alter:
 - provider compatibility or a security boundary; or
 - the package scope.
 
-Write for an engineer who has not read the implementation. Define a term
-before using it, prefer short sentences, and state limits next to
-capabilities.
+Write for an engineer who has not read the implementation. Define each term
+before you use it, prefer short sentences, and state the limits of a feature
+next to what it can do.
 
 `CONTRIBUTING.md`, `SECURITY.md`, and `CHANGELOG.md` are the sources for their
-pages on the documentation site. Edit the root file, not the small include
-file under `docs/`.
+pages on the documentation site, so edit the root file rather than the small
+include file under `docs/`.
 
 `python scripts/check_doc_facts.py` compares public exports, pattern pages,
 tracked pages, navigation, root-file includes, Python examples, and the
-architecture module map with the source tree. The strict MkDocs build checks
-links and anchors.
+architecture module map with the source tree. Links and anchors are checked by
+the strict MkDocs build.
 
 ## Commits and pull requests
 
-Use a short Conventional Commit subject:
+Give each commit a short Conventional Commit subject, like these examples:
 
 ```text
 feat(patterns): add bounded sampling mode
@@ -142,10 +142,10 @@ Read the [security policy](https://github.com/tafreeman/executionkit/blob/main/S
 before changing HTTP handling, credential handling, tool execution, prompt
 construction, serialization, subprocess use, or release workflows.
 
-Do not commit credentials or realistic-looking placeholder secrets. Examples
-must read credentials from environment variables. Do not weaken a security
-check with a broad suppression; document the specific false positive and keep
-the suppression as narrow as possible.
+Do not commit credentials or realistic-looking placeholder secrets, and make
+sure that examples read credentials from environment variables. Do not weaken a
+security check with a broad suppression. Instead, document the specific false
+positive and keep the suppression as narrow as possible.
 
 ## Release changes
 
@@ -162,7 +162,7 @@ tokens to the workflow or repository.
 
 ## Questions
 
-Use a [GitHub issue](https://github.com/tafreeman/executionkit/issues) for
-usage questions, defects, or proposed changes. Report vulnerabilities through
-the private channel in the
+Open a [GitHub issue](https://github.com/tafreeman/executionkit/issues) for
+usage questions, defects, or proposed changes. Report vulnerabilities only
+through the private channel in the
 [security policy](https://github.com/tafreeman/executionkit/blob/main/SECURITY.md).
