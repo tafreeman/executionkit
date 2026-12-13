@@ -1,6 +1,6 @@
 # Quick start
 
-Run a three-sample consensus call, then try the other patterns and the
+You run a three-sample consensus call first, then try the other patterns and the
 synchronous wrappers.
 
 ## 1. Install
@@ -9,7 +9,9 @@ synchronous wrappers.
 python -m pip install executionkit
 ```
 
-Set credentials and a model for your endpoint. For example:
+Once the installation finishes, set your credentials and a model
+name as environment variables for your endpoint. For an OpenAI endpoint, the
+configuration looks like this:
 
 === "macOS or Linux"
 
@@ -27,7 +29,8 @@ Set credentials and a model for your endpoint. For example:
 
 ## 2. Run a pattern
 
-Save this as `quickstart.py`:
+Save the following code as `quickstart.py`. It sends the same prompt to the
+endpoint three times and votes on the answers:
 
 ```python
 import asyncio
@@ -63,7 +66,8 @@ Run it:
 python quickstart.py
 ```
 
-Token counts depend on the endpoint. The output has this shape:
+Your token counts depend on the endpoint, but the output has the following
+shape:
 
 ```text
 FR
@@ -72,15 +76,17 @@ TokenUsage(input_tokens=..., output_tokens=..., llm_calls=3)
 {'agreement_ratio': 1.0, 'unique_responses': 1, 'tie_count': 1}
 ```
 
-`llm_calls` counts dispatched attempts. A retry increases the count.
+The `llm_calls` field counts the attempts that were sent, so a retry increases
+the count.
 
-With the `httpx` extra, leaving the `async with` block closes the connection
-pool. The standard-library transport has no persistent client, but the same
-form keeps your code portable.
+If you installed the `httpx` extra, leaving the `async with` block closes the
+connection pool. The standard-library transport has no persistent client, but
+you can keep the same form so your code stays portable.
 
 ## 3. Use a local endpoint
 
-For a local Ollama server, change only the provider construction:
+If you run a local Ollama server, the only part you need to change is how the
+provider is built:
 
 ```python
 provider = Provider(
@@ -89,8 +95,8 @@ provider = Provider(
 )
 ```
 
-A default local Ollama install needs no API key. See
-[Provider setup](providers.md) for other endpoints and their limits.
+A default local Ollama install does not need an API key. For other endpoints and
+their limits, see [Provider setup](providers.md).
 
 ## 4. Choose another pattern
 
@@ -107,9 +113,9 @@ result = await refine_loop(
 )
 ```
 
-The default evaluator makes an additional model call for each generated
-answer. Use a caller-supplied evaluator when you need a predictable scoring
-rule.
+The default evaluator makes one more model call for each answer that is
+generated. If you need a predictable scoring rule, pass in your own evaluator
+instead.
 
 ### Tool loop
 
@@ -141,9 +147,9 @@ result = await react_loop(
 )
 ```
 
-Only register tools you trust. `react_loop()` validates and bounds the
-model-to-tool call, but the tool body runs with the current process's
-permissions.
+Only register tools that you trust. `react_loop()` validates and limits the call
+from the model to the tool, but the tool body runs with the permissions of the
+current process.
 
 ### Structured output
 
@@ -168,7 +174,8 @@ result = await structured(
 
 ## 5. Track several calls
 
-`Kit` stores cumulative usage and can also hold a conversation transcript:
+When you make several calls, `Kit` keeps a running total of their usage, and it
+can also hold a conversation transcript:
 
 ```python
 from executionkit import Kit

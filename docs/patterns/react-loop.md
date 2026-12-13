@@ -127,25 +127,25 @@ class Tool:
     timeout: float = 30.0
 ```
 
-Arguments are validated before `execute` is called. The base install checks
-top-level required fields, `additionalProperties: false`, and primitive types.
-If a schema uses constraints outside that subset, such as nested properties,
-array items, `enum`, ranges, or patterns, the call is rejected unless the
-`jsonschema` extra is installed:
+The loop validates the arguments before it calls `execute`. The base
+installation checks top-level required fields, `additionalProperties: false`,
+and primitive types. If a schema uses constraints outside that subset, such as
+nested properties, array items, `enum`, ranges, or patterns, the loop rejects the
+call unless the `jsonschema` extra is installed:
 
 ```bash
 python -m pip install "executionkit[jsonschema]"
 ```
 
-Even full JSON Schema validation checks data shape, not application
-authorization. A tool must still validate paths, identifiers, permissions,
-SQL inputs, shell inputs, and other domain rules before acting.
+Even full JSON Schema validation verifies only the structure of the data, not
+application authorization. Each tool must still validate paths, identifiers,
+permissions, SQL inputs, shell inputs, and other domain rules before it acts.
 
 `execute` must be **async** and return a **string**. Convert non-string results yourself.
 
 ## Approval gates
 
-Pass an `ApprovalGate` to have a human, policy service, or test double approve each tool call before side effects happen:
+Pass an `ApprovalGate` so that a human reviewer, policy service, or test double approves each tool call before side effects happen:
 
 ```python
 from executionkit import ApprovalDecision, ApprovalGate, react_loop
@@ -160,7 +160,7 @@ gate = ApprovalGate(
 result = await react_loop(provider, prompt, tools, approval_gate=gate)
 ```
 
-The gate receives an `ApprovalRequest` whose `subject` is the tool name and whose `metadata["arguments"]` holds the parsed tool arguments (with `metadata["tool_call_id"]` for correlation). A denial does not call the tool; it appends a bounded observation such as `Tool 'name' blocked by approval: reason` and lets the model continue.
+The gate receives an `ApprovalRequest` whose `subject` is the tool name and whose `metadata["arguments"]` contains the parsed tool arguments, together with `metadata["tool_call_id"]` for correlation. When the gate denies a request, the loop does not call the tool. Instead, it appends a bounded observation such as `Tool 'name' blocked by approval: reason` and allows the model to continue.
 
 ## Metadata keys
 
@@ -182,8 +182,8 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
   completion, however many tools it calls.
 - **Rounds are sequential.** Tool calls inside one round run concurrently, up
   to `max_tool_calls_per_round`.
-- **Context grows every round** unless `max_history_messages` is set. A
-  `summarizer` can add a summary of removed messages to the active request.
+- **Context grows every round** unless `max_history_messages` is configured. A
+  `summarizer` can add a summary of the removed messages to the active request.
 - **Tool failures do not crash the loop.** Unknown tools, schema violations,
   timeouts, and exceptions return an error string as the observation, and the
   model can recover.
@@ -202,7 +202,7 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 - Never pass model-generated text to `eval()`, `exec()`, or a shell. Treat
   every tool argument as untrusted input.
 - A tool exception returns only its class name to the model (for example,
-  `"Tool 'X' failed: TimeoutError"`), not the message or traceback.
+  `"Tool 'X' failed: TimeoutError"`), not the exception message or traceback.
 - Set short timeouts for network tools.
 
 See the [security policy](../security.md#tool-execution) for what the loop

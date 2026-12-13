@@ -7,14 +7,15 @@
 | 0.4.x | Yes |
 | 0.3.x and earlier | No |
 
-Upgrade to the newest release before reporting a defect that may already be
-fixed.
+Upgrade to the newest release before you report a defect, because it may
+already be fixed there.
 
 ## Report a vulnerability
 
-Do not open a public issue for a suspected vulnerability. Use
+Do not open a public issue for a suspected vulnerability. Send the report to the
+maintainer through
 [GitHub private security advisories](https://github.com/tafreeman/executionkit/security/advisories/new)
-to send the report to the maintainer.
+instead.
 
 Include:
 
@@ -29,9 +30,9 @@ data.
 
 ## Security model
 
-ExecutionKit runs inside the caller's Python process. It sends prompts to a
-configured model endpoint and may run async Python tools registered by the
-caller. The package does not isolate the process, authenticate end users, or
+ExecutionKit runs inside the caller's Python process, where it sends prompts to
+a configured model endpoint and may run async Python tools that the caller
+registers. The package does not isolate the process, authenticate end users, or
 authorize application-level actions.
 
 The main trust boundaries are:
@@ -53,8 +54,9 @@ The main trust boundaries are:
   not log it, but caller code must redact it before logging or tracing.
 - Trace callbacks are caller-owned. Review the payload before forwarding it to
   a third-party telemetry service.
-- `Provider` accepts HTTP and HTTPS URLs so local endpoints work. Use HTTPS for
-  remote endpoints and enforce any host allowlist in the calling application.
+- `Provider` accepts both HTTP and HTTPS URLs so that local endpoints work. Use
+  HTTPS for remote endpoints, and enforce any host allowlist in the calling
+  application.
 
 Avoid logging environment dumps, request headers, raw exception objects from
 custom transports, tool arguments, or complete model transcripts.
@@ -63,13 +65,13 @@ custom transports, tool arguments, or complete model transcripts.
 
 Treat every model response as untrusted input.
 
-- `structured()` parses JSON and can run a caller-supplied validator. A parsed
-  value is not automatically safe or authorized.
+- `structured()` parses JSON and can run a caller-supplied validator, but a
+  parsed value is not automatically safe or authorized.
 - The default `refine_loop()` evaluator uses delimiters and truncation to
   reduce prompt-injection risk. It is still an LLM-based evaluator, not a
   security control.
-- Provider-reported token counts are range-checked before they enter budget
-  accounting.
+- Token counts reported by the provider are range-checked before they enter the
+  budget accounting.
 - Do not call `eval()`, `exec()`, or a shell with model-generated text.
 
 Use deterministic application checks for permissions, money movement, data
@@ -108,15 +110,16 @@ as application code, not as a package sandbox.
 contain caller-defined objects. Validate checkpoint contents before
 serializing them, and do not load untrusted pickle data.
 
-The caller owns checkpoint confidentiality, integrity, retention, and access
-control.
+The caller is responsible for checkpoint confidentiality, integrity, retention,
+and access control.
 
 ## Dependencies and releases
 
-The base package has no required third-party runtime dependencies. Optional
-extras and development tools still need normal vulnerability management.
+The base package has no required third-party runtime dependencies, although
+optional extras and development tools still need normal vulnerability
+management.
 
 Repository checks include Bandit, `pip-audit` against `requirements.lock`,
 CodeQL, Dependabot updates, private-key and secret scanning in pre-commit
-hooks, and PyPI trusted publishing for releases. These checks reduce risk but
-do not prove the package is free of vulnerabilities.
+hooks, and PyPI trusted publishing for releases. These checks reduce risk, but
+they do not prove that the package is free of vulnerabilities.

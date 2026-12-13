@@ -75,8 +75,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`functools.partial` binds settings to one step. `pipe()` also filters its
-shared keyword arguments to names accepted by each step.
+In this example, `functools.partial` binds configuration arguments to one
+specific step. `pipe()` also filters its shared keyword arguments to names
+accepted by each step.
 
 ## Parameters
 
@@ -107,8 +108,8 @@ When `max_budget` is set, `pipe` computes `remaining = max_budget - total_cost` 
 
 So a single
 `max_budget=TokenUsage(input_tokens=10_000, output_tokens=2_000, llm_calls=20)`
-passes the remaining values to each step. One response can take a token total
-past its limit before the next step is blocked; see
+passes the remaining values to each successive step. A single response can take
+a token total past its limit before the next step is blocked, as explained in
 [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
 
 ## Cost characteristics
@@ -116,15 +117,15 @@ past its limit before the next step is blocked; see
 - **Sum of step costs.** `pipe()` adds no LLM calls of its own, and steps run
   sequentially.
 - **Errors propagate with cumulative cost.** If a step raises
-  `ExecutionKitError`, `pipe` adds `total_cost` to the exception's `.cost`
-  before re-raising.
+  `ExecutionKitError`, `pipe` adds `total_cost` to the `.cost` attribute of the
+  exception before re-raising it.
 - **Unknown shared keywords may be dropped.** If a step does not accept
-  `**kwargs`, `pipe` forwards only names in its inspected signature. Validate
-  custom step configuration in tests.
+  `**kwargs`, `pipe` forwards only the parameter names found in its inspected
+  signature. Validate custom step configuration in your tests.
 
 ## Empty chain
 
-`pipe(provider, prompt)` with no steps returns `PatternResult(value=prompt)` with zero cost — useful as a no-op default.
+Calling `pipe(provider, prompt)` without any steps returns `PatternResult(value=prompt)` with zero cost, which makes it a useful no-op default.
 
 ## Source
 

@@ -1,7 +1,8 @@
 # Execution controls
 
-Call budgets, retries, pacing, cost estimates, cumulative usage, and traces.
-These controls measure or limit execution; they do not measure answer quality.
+These controls limit or measure execution: call budgets, retries, pacing, cost
+estimates, cumulative usage, and traces. They do not measure the quality of an
+answer.
 
 ## Call and token budgets
 
@@ -23,7 +24,7 @@ result = await consensus(
 )
 ```
 
-Budget fields use these values:
+Each field of the budget is interpreted according to its value:
 
 | Value | Meaning in a budget |
 |---:|---|
@@ -31,19 +32,19 @@ Budget fields use these values:
 | Positive integer | Stop dispatching once recorded usage reaches the value. |
 | `-1` | Internal `pipe()` marker for a field exhausted by a prior step. Do not set it in application code. |
 
-Call accounting is strict within one asyncio event loop. The package checks
-and reserves a call slot without an `await` between those operations, so
+Call accounting is strict within one asyncio event loop. The package checks and
+reserves a call slot without an `await` between those two operations, so
 concurrent samples cannot claim the same slot. Every dispatched retry reserves
 another slot.
 
-Token limits are checked before a call, using usage reported by completed
-responses. The next response's token count is unknown before dispatch, so a
-successful response can take the recorded total past an input- or output-token
-limit, and the limit then blocks the next call. For a hard per-response output
-bound, also set `max_tokens`.
+Token limits are checked before each call, using the usage reported by completed
+responses. The token count of the next response is unknown before dispatch, so a
+successful response can take the recorded total past an input-token or
+output-token limit. The limit then blocks the next call. If you need a hard
+output bound for each response, also set `max_tokens`.
 
-`CostTracker` and the budget sequence are built for one asyncio event loop and
-are not thread-safe.
+`CostTracker` and the budget sequence are designed for a single asyncio event
+loop and are not thread-safe.
 
 ## Retries
 
@@ -61,7 +62,7 @@ retry = RetryConfig(
 result = await consensus(provider, prompt, retry=retry)
 ```
 
-`max_retries` counts attempts after the initial call:
+The `max_retries` setting counts the additional attempts after the initial call:
 
 | Value | Maximum dispatched attempts |
 |---:|---:|
@@ -69,21 +70,22 @@ result = await consensus(provider, prompt, retry=retry)
 | `1` | 2 |
 | `3` (the default) | 4 |
 
-Retry delays use full jitter from zero to the capped exponential delay.
-`PermanentError` is not retried by the default configuration.
+Retry delays use full jitter, ranging from zero to the capped exponential delay.
+The default configuration does not retry `PermanentError`.
 `asyncio.CancelledError` propagates immediately.
 
-Transport retries and pattern retries are different:
+Transport retries and pattern-level retries serve different purposes:
 
 - `RetryConfig` repeats a failed provider call.
 - `structured(max_retries=...)` asks the model to repair invalid JSON.
 - `refine_loop(max_iterations=...)` asks for revised content.
 
-All of them can add model calls.
+Each of these three mechanisms can add model calls to your total.
 
 ## Rate control
 
-`TokenBucket` has two integration points with different scopes.
+`TokenBucket` limits the rate of calls, and it has two integration points with
+different scopes.
 
 ### Pace top-level `Kit` methods
 
@@ -96,9 +98,9 @@ kit = Kit(
 )
 ```
 
-This acquires one token before each call to a `Kit` pattern method. A single
-`kit.consensus()` call acquires one token even though the pattern may dispatch
-several provider calls.
+This configuration acquires one token before each call to a `Kit` pattern
+method. A single `kit.consensus()` call therefore acquires one token, even
+though the pattern may dispatch several provider calls.
 
 ### Pace each provider attempt
 
@@ -109,16 +111,16 @@ retry = RetryConfig(rate_limit_strategy=bucket)
 result = await consensus(provider, prompt, retry=retry)
 ```
 
-This acquires one token before every initial provider attempt and retry. When a
-`RateLimitError` includes `retry_after`, the bucket starts a cooldown before
-the next acquisition.
+This configuration acquires one token before every initial provider attempt and
+every retry. When a `RateLimitError` includes `retry_after`, the bucket starts a
+cooldown period before the next acquisition.
 
 Do not attach the same bucket at both levels unless you intentionally want both
-limits.
+limits to apply.
 
 ## Cumulative usage
 
-`Kit` adds the cost of calls made through its methods:
+`Kit` accumulates the cost of every call made through its methods:
 
 ```python
 from executionkit import Kit
@@ -132,8 +134,9 @@ print(second.cost)
 print(kit.usage)
 ```
 
-When an `ExecutionKitError` carries partial cost, `Kit` records that cost before
-re-raising. Calls made directly through `kit.provider` are not included.
+When an `ExecutionKitError` carries a partial cost, `Kit` records that cost
+before re-raising the exception. Calls made directly through `kit.provider` are
+not included in the cumulative total.
 
 ## Estimate money from token counts
 
@@ -154,12 +157,13 @@ estimated = estimate_cost(
 )
 ```
 
-The function performs arithmetic only. It does not validate rates, currencies,
-discounts, cached-token pricing, or model names.
+The function performs only the arithmetic. It does not validate rates,
+currencies, discounts, cached-token pricing, or model names.
 
 ## Trace execution
 
-Pass a sync or async callback with `trace=`:
+To observe execution as it happens, pass a synchronous or asynchronous callback
+with `trace=`:
 
 ```python
 from executionkit import TraceEvent, consensus
@@ -179,14 +183,14 @@ Built-in event kinds include:
 - `workflow_step_start` and `workflow_step_end`; and
 - `plan_step_start` and `plan_step_end`.
 
-Package-owned LLM traces redact credential-shaped text before emitting
-response content. Tool-start traces include argument keys and redact values by
-default. Treat trace callbacks as a data-export boundary anyway: caller-owned
-callbacks can log or transmit every payload they receive.
+LLM traces emitted by the package redact credential-shaped text before they
+include response content, and tool-start traces include argument keys but redact
+their values by default. Treat trace callbacks as a data-export boundary anyway,
+because caller-owned callbacks can log or transmit every payload they receive.
 
 When the `otel` extra is installed, `executionkit.observability.llm_span()` and
-`record_llm_span_attributes()` can add spans to an application-configured
-OpenTelemetry SDK. The package does not configure an exporter.
+`record_llm_span_attributes()` can add spans to an OpenTelemetry SDK that your
+application has configured. The package does not configure an exporter.
 
 ## Related
 
