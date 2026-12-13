@@ -5,8 +5,8 @@
 ::: executionkit.kit.Kit
 
 `Kit` adds up the usage of successful calls made through its methods, plus the
-partial cost an `ExecutionKitError` carries. It does not see calls you make
-directly through `kit.provider`.
+partial cost carried by an `ExecutionKitError` or an `ExceptionGroup`. It does
+not see calls you make directly through `kit.provider`.
 
 ## Retry, pacing, and cost
 
@@ -103,12 +103,19 @@ attempt, and token counts cover only the responses that came back, so a call tha
 failed or was cancelled in flight adds no tokens. An error you raise or receive
 outside a pattern has zero cost unless you set it.
 
-Some failures still lose usage. When concurrent calls in `consensus` or
-`map_reduce` fail with different error types, none of them a
-`BudgetExhaustedError`, you get an `ExceptionGroup`, which has no `cost` and
-which `Kit` does not record. An exception that is not an `ExecutionKitError`
-carries no cost either. `Workflow` and `Plan` do not add the usage of earlier
-steps to the error from a failing step.
+When concurrent calls in `consensus` or `map_reduce` fail with different error
+types, none of them a `BudgetExhaustedError`, you get an `ExceptionGroup`. It has
+the same usage in a `cost` attribute, which `Kit` records. Read it with
+`getattr(group, "cost")`; the subgroups that `except*` hands you don't keep it.
+
+`pipe`, `Workflow` and `Plan` add the usage of completed steps to the error or
+group from a failing step. `Workflow` also counts the other steps that failed in
+the same batch, and the usage restored by `resume_from`.
+
+Some failures still lose usage. An exception that is neither an
+`ExecutionKitError` nor an `ExceptionGroup` carries no cost, so earlier steps'
+usage is lost with it. A `Workflow` step cancelled because a parallel step
+failed adds nothing.
 
 ```text
 ExecutionKitError

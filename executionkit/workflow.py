@@ -9,8 +9,9 @@ from types import MappingProxyType
 from typing import Any, TypeAlias
 
 from executionkit.approval import ApprovalGate, ApprovalRequest
+from executionkit.cost import CostTracker
 from executionkit.engine.parallel import gather_strict, raise_pattern_error
-from executionkit.errors import ExecutionKitError
+from executionkit.errors import ExecutionKitError, error_cost, with_cost
 from executionkit.observability import TraceCallback, TraceEvent, emit_trace
 from executionkit.types import PatternResult, TokenUsage
 
@@ -174,6 +175,27 @@ class Workflow:
         )
         return output
 
+    async def _run_counted_step(
+        self,
+        step: Step,
+        context: dict[str, Any],
+        spent: CostTracker,
+        *,
+        trace: TraceCallback | None,
+        approval_gate: ApprovalGate | None,
+    ) -> Any:
+        """Run *step* and add its usage to *spent*, whether it succeeds or fails."""
+        try:
+            output = await self._run_step(
+                step, context, trace=trace, approval_gate=approval_gate
+            )
+        except (ExecutionKitError, ExceptionGroup) as exc:
+            spent.add_usage(error_cost(exc))
+            raise
+        if isinstance(output, PatternResult):
+            spent.add_usage(output.cost)
+        return output
+
     async def run(
         self,
         initial_context: Mapping[str, Any] | None = None,
@@ -210,6 +232,9 @@ class Workflow:
         ValueError
             If a key in ``initial_context`` collides with the name of one of
             this workflow's steps.
+        ExecutionKitError
+            From a failing step, with ``cost`` covering the completed and failed
+            steps. An ``ExceptionGroup`` from mixed failures carries it too.
         """
         if initial_context is not None:
             step_names = {step.name for step in self.steps}
@@ -231,7 +256,7 @@ class Workflow:
             # is the one case where dict membership is a valid completion
             # signal, since resume_from only ever holds prior step results.
             completed: set[str] = set(resume_from.outputs)
-            total_cost = resume_from.cost
+            prior_cost = resume_from.cost
         else:
             outputs = dict(initial_context or {})
             # Fresh run: nothing has executed yet, regardless of what
@@ -239,8 +264,10 @@ class Workflow:
             # independently of `outputs` membership so a seed can never be
             # mistaken for a completed step (the bug this fix closes).
             completed = set()
-            total_cost = TokenUsage()
+            prior_cost = TokenUsage()
 
+        spent = CostTracker()
+        spent.add_usage(prior_cost)
         pending = {step.name: step for step in self.steps if step.name not in completed}
         completed_count = len(self.steps) - len(pending)
 
@@ -251,32 +278,37 @@ class Workflow:
                 if all(dep in outputs for dep in step.depends_on)
             ]
             if not ready:
-                raise ExecutionKitError("Workflow dependencies could not be resolved")
+                raise ExecutionKitError(
+                    "Workflow dependencies could not be resolved",
+                    cost=spent.to_usage(),
+                )
 
             try:
-                results = await gather_strict(
-                    [
-                        self._run_step(
-                            step,
-                            outputs,
-                            trace=trace,
-                            approval_gate=approval_gate,
-                        )
-                        for step in ready
-                    ]
-                )
-            except ExceptionGroup as eg:
-                # Several ready steps failed in the same wave: raise the
-                # documented error (BudgetExhaustedError first) rather than
-                # the raw group.
-                raise_pattern_error(eg)
-                raise
+                try:
+                    results = await gather_strict(
+                        [
+                            self._run_counted_step(
+                                step,
+                                outputs,
+                                spent,
+                                trace=trace,
+                                approval_gate=approval_gate,
+                            )
+                            for step in ready
+                        ]
+                    )
+                except ExceptionGroup as eg:
+                    # Several ready steps failed in the same wave: raise the
+                    # documented error (BudgetExhaustedError first) rather than
+                    # the raw group.
+                    raise_pattern_error(eg)
+                    raise
+            except (ExecutionKitError, ExceptionGroup) as exc:
+                raise with_cost(exc, spent.to_usage()) from exc.__cause__
             for step, output in zip(ready, results, strict=True):
-                if isinstance(output, PatternResult):
-                    total_cost += output.cost
-                    outputs[step.name] = output.value
-                else:
-                    outputs[step.name] = output
+                outputs[step.name] = (
+                    output.value if isinstance(output, PatternResult) else output
+                )
                 pending.pop(step.name)
 
             completed_count += len(ready)
@@ -286,10 +318,10 @@ class Workflow:
                     WorkflowCheckpoint(
                         step_index=completed_count,
                         outputs=MappingProxyType(dict(outputs)),
-                        cost=total_cost,
+                        cost=spent.to_usage(),
                     )
                 )
                 if inspect.isawaitable(maybe_checkpoint):
                     await maybe_checkpoint
 
-        return WorkflowResult(outputs=MappingProxyType(outputs), cost=total_cost)
+        return WorkflowResult(outputs=MappingProxyType(outputs), cost=spent.to_usage())

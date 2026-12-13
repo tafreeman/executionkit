@@ -7,9 +7,13 @@ backward compatibility.
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import suppress
+from types import MemberDescriptorType
+from typing import Any, TypeVar
 
 from executionkit.types import TokenUsage
+
+_ErrorT = TypeVar("_ErrorT", bound=BaseException)
 
 
 class ExecutionKitError(Exception):
@@ -25,6 +29,47 @@ class ExecutionKitError(Exception):
         super().__init__(message)
         self.cost: TokenUsage = cost if cost is not None else TokenUsage()
         self.metadata: dict[str, Any] = metadata if metadata is not None else {}
+
+
+def error_cost(exc: BaseException) -> TokenUsage:
+    """Return the usage *exc* reports.
+
+    An ``ExceptionGroup`` without a ``cost`` of its own reports the sum of its
+    members' costs. Any other exception without one reports zero.
+    """
+    cost = getattr(exc, "cost", None)
+    if isinstance(cost, TokenUsage):
+        return cost
+    members = exc.exceptions if isinstance(exc, BaseExceptionGroup) else ()
+    return sum((error_cost(member) for member in members), TokenUsage())
+
+
+def set_error_cost(exc: BaseException, cost: TokenUsage) -> None:
+    """Set ``cost`` on *exc*, which may be an ``ExceptionGroup``."""
+    vars(exc)["cost"] = cost
+
+
+def _copy_slots(source: BaseException, target: BaseException) -> None:
+    """Copy ``__slots__`` values, which ``vars()`` does not include."""
+    for cls in type(source).__mro__:
+        if "__slots__" not in vars(cls):
+            continue
+        for member in vars(cls).values():
+            if isinstance(member, MemberDescriptorType):
+                with suppress(AttributeError):  # the slot was never assigned
+                    member.__set__(target, member.__get__(source))
+
+
+def with_cost(exc: _ErrorT, cost: TokenUsage) -> _ErrorT:
+    """Return a shallow copy of *exc* that reports *cost*, keeping its traceback.
+
+    ``__init__`` is not called, so a subclass with required arguments survives.
+    """
+    new_exc = type(exc).__new__(type(exc), *exc.args)
+    vars(new_exc).update(vars(exc))
+    _copy_slots(exc, new_exc)
+    set_error_cost(new_exc, cost)
+    return new_exc.with_traceback(exc.__traceback__)
 
 
 class LLMError(ExecutionKitError):
