@@ -1,13 +1,15 @@
 # Public API index
 
-The package root is the stable import surface:
+Import from the package root, because that is the surface ExecutionKit keeps
+stable between releases.
 
 ```python
 from executionkit import Provider, TokenUsage, consensus
 ```
 
-Names listed here come from `executionkit.__all__`. Import internal modules
-only when a guide explicitly identifies an advanced extension point.
+Every name below comes from `executionkit.__all__`, and `scripts/check_doc_facts.py`
+fails CI if an export is missing from this page. Import from an internal module only
+when a guide names it as an extension point.
 
 ## Patterns
 

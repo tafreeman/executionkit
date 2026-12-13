@@ -1,12 +1,12 @@
 # Anthropic Message Batches
 
-ExecutionKit has a native client for Anthropic's Message Batches API. Use it
-for offline fan-out work where waiting for a batch job is acceptable.
+ExecutionKit has its own client for Anthropic's Message Batches API, which runs many
+requests as one asynchronous job. Use it for offline fan-out work where you can wait
+for the batch to finish instead of getting an answer immediately.
 
-This integration is separate from `Provider`:
-
-- `Provider` calls an OpenAI-compatible live chat endpoint.
-- `AnthropicBatchClient` calls Anthropic's native batch endpoints.
+This integration is separate from `Provider`. `Provider` calls an OpenAI-compatible
+chat endpoint live, while `AnthropicBatchClient` calls Anthropic's native batch
+endpoints, so the two do not share configuration.
 
 ## Create a client
 
@@ -18,9 +18,9 @@ from executionkit import AnthropicBatchClient
 client = AnthropicBatchClient(os.environ["ANTHROPIC_API_KEY"])
 ```
 
-The default base URL is `https://api.anthropic.com`. The client sends the
-Anthropic API version expected by this implementation and uses `urllib` in a
-worker thread. It does not require the Anthropic SDK.
+The default base URL is `https://api.anthropic.com`. The client pins the
+`anthropic-version` header it was written against and runs the standard library's
+`urllib` in a worker thread, so it needs no Anthropic SDK and no extra dependency.
 
 ## Batch consensus
 
@@ -43,8 +43,9 @@ print(result.metadata["batch_id"])
 print(result.cost)
 ```
 
-`consensus_batch()` submits identical prompt entries in one batch. It uses the
-same exact-text vote function as live `consensus()`.
+`consensus_batch()` submits `num_samples` identical prompts in one batch and votes on
+the answers with the same exact-text vote function as live `consensus()`, so the two
+give the same result for the same set of answers.
 
 ## Batch map
 
@@ -64,37 +65,27 @@ for response in result.value:
     print(response)
 ```
 
-Responses are returned in prompt order even when the provider completes
-entries in another order. `map_batch()` performs only the map operation; it
-does not send a reduce prompt.
+Responses come back in prompt order, even when the provider completes entries in a
+different order. `map_batch()` only runs the map step and never sends a reduce
+prompt, so combine the results in your own code.
 
 ## Polling and timeout
 
-Both helpers:
-
-1. create a batch;
-2. poll until the provider reports an ended state;
-3. fetch the result file; and
-4. parse every expected entry.
-
-`poll_interval` controls the delay between status checks. `timeout` is a
-wall-clock limit for waiting on the batch.
+Both helpers create a batch, poll until the provider reports that it has ended,
+fetch the result file and parse every expected entry. `poll_interval` sets the delay
+between status checks (5 seconds by default), and `timeout` is the wall-clock limit
+for waiting on the batch (1,800 seconds by default).
 
 ## Failure behavior
 
-The helpers use all-or-nothing results:
+The helpers return all results or none. Any entry that did not succeed, a missing
+or duplicate `custom_id`, a missing batch ID or result URL, and a polling timeout
+each raise `ProviderError`, and HTTP 429 raises `RateLimitError` with `retry_after`.
+When any entry fails, the successful entries are not returned either, so your code
+cannot mistake an incomplete set for a complete one.
 
-- any non-succeeded entry raises `ProviderError`;
-- a missing or duplicate `custom_id` raises `ProviderError`;
-- missing batch IDs or result URLs raise `ProviderError`;
-- HTTP 429 raises `RateLimitError` with `retry_after`; and
-- a polling timeout raises `ProviderError`.
-
-Successful entries are not returned when any entry fails. This prevents a
-caller from silently treating an incomplete set as complete.
-
-`result.cost.llm_calls` is the number of batch entries, not the number of HTTP
-poll requests. Input and output tokens are summed across entries.
+`result.cost.llm_calls` is the number of batch entries, not the number of HTTP poll
+requests, and input and output tokens are summed across entries.
 
 ## Choose live or batch
 
