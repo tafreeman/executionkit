@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A pattern that failed after billed LLM calls could report zero cost, so
+  `Kit.usage` undercounted. `ProviderError`, `RateLimitError`, `PermanentError`,
+  `ConsensusFailedError` and other `ExecutionKitError`s raised from a pattern or
+  a message-batch helper now carry the usage recorded before the failure.
 - `extract_json` raised `RecursionError` instead of `ValueError` on deeply
   nested input (a few thousand unclosed or closed `[`/`{` levels, e.g. from a
   runaway model response). It now raises `ValueError` like every other

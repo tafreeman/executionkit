@@ -4,10 +4,9 @@
 
 ::: executionkit.kit.Kit
 
-`Kit` adds up the usage of successful calls made through its methods, plus any
-partial cost an `ExecutionKitError` carries, which can be zero after billed calls
-(provider errors, failed consensus). It does not see calls you make directly
-through `kit.provider`.
+`Kit` adds up the usage of successful calls made through its methods, plus the
+partial cost an `ExecutionKitError` carries. It does not see calls you make
+directly through `kit.provider`.
 
 ## Retry, pacing, and cost
 
@@ -98,10 +97,18 @@ not exported from the package root.
 ## Exceptions
 
 All package exceptions derive from `ExecutionKitError`, and each instance carries
-`cost` and `metadata`. `cost` is filled in only where a pattern attaches it, as
-`BudgetExhaustedError` and `MaxIterationsError` do. A `ProviderError`,
-`RateLimitError` or `ConsensusFailedError` can report zero cost even after billed
-calls.
+`cost` and `metadata`. When a pattern raises one, `cost` holds the usage the
+pattern had recorded up to that point. `llm_calls` counts every dispatched
+attempt, and token counts cover only the responses that came back, so a call that
+failed or was cancelled in flight adds no tokens. An error you raise or receive
+outside a pattern has zero cost unless you set it.
+
+Some failures still lose usage. When concurrent calls in `consensus` or
+`map_reduce` fail with different error types, none of them a
+`BudgetExhaustedError`, you get an `ExceptionGroup`, which has no `cost` and
+which `Kit` does not record. An exception that is not an `ExecutionKitError`
+carries no cost either. `Workflow` and `Plan` do not add the usage of earlier
+steps to the error from a failing step.
 
 ```text
 ExecutionKitError

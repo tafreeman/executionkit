@@ -11,7 +11,7 @@ from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.messages import user_message
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.errors import PatternError
-from executionkit.patterns.base import checked_complete
+from executionkit.patterns.base import add_usage_on_error, checked_complete
 from executionkit.provider import LLMProvider  # noqa: TC001
 from executionkit.types import PatternResult, TokenUsage
 
@@ -97,11 +97,12 @@ async def structured(
         except ValueError as exc:
             last_error = f"JSON parse failed: {exc}"
         else:
-            validation_error = (
-                None
-                if validator is None
-                else _normalize_validation_error(validator(value))
-            )
+            with add_usage_on_error(tracker):
+                validation_error = (
+                    None
+                    if validator is None
+                    else _normalize_validation_error(validator(value))
+                )
             if validation_error is None:
                 metadata["validated"] = True
                 return PatternResult(

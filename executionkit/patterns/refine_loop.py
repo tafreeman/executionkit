@@ -13,6 +13,7 @@ from executionkit.cost import CostTracker
 from executionkit.engine.convergence import ConvergenceDetector
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.patterns.base import (
+    add_usage_on_error,
     checked_complete,
     run_checkpoint,
     validate_score,
@@ -152,6 +153,16 @@ def _make_default_evaluator(
     return _default_evaluator
 
 
+def _count_loop_usage(evaluator: Evaluator, tracker: CostTracker) -> Evaluator:
+    """Wrap a caller's *evaluator* so its errors also report the loop's usage."""
+
+    async def _evaluate(text: str, llm: LLMProvider) -> float:
+        with add_usage_on_error(tracker):
+            return await evaluator(text, llm)
+
+    return _evaluate
+
+
 def _parse_score(text: str) -> float:
     """Extract a numeric score from LLM evaluator output.
 
@@ -279,7 +290,7 @@ async def refine_loop(
 
     # Build default evaluator if none provided
     actual_evaluator: Evaluator = (
-        evaluator
+        _count_loop_usage(evaluator, tracker)
         if evaluator is not None
         else _make_default_evaluator(max_eval_chars, tracker, max_cost, retry, trace)
     )
