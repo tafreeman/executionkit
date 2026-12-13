@@ -25,6 +25,7 @@ from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.observability import TraceCallback, TraceEvent, emit_trace
 from executionkit.patterns.base import (
     _note_truncation,
+    add_usage_on_error,
     checked_complete,
     run_checkpoint,
 )
@@ -417,7 +418,9 @@ async def _summarize_trimmed_window(
     summary_text = summary_cache.get(boundary)
     if summary_text is None:
         dropped = history[1:boundary]
-        summary_text, reported_usage = _split_summary_result(await summarizer(dropped))
+        with add_usage_on_error(tracker):
+            result = await summarizer(dropped)
+        summary_text, reported_usage = _split_summary_result(result)
         tracker.add_usage(reported_usage)
         summary_cache[boundary] = summary_text
     return [

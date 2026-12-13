@@ -43,7 +43,12 @@ from typing import TYPE_CHECKING, Any, Final
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.engine.messages import user_message
 from executionkit.engine.voting import tally_votes
-from executionkit.errors import LLMError, ProviderError, RateLimitError
+from executionkit.errors import (
+    ConsensusFailedError,
+    LLMError,
+    ProviderError,
+    RateLimitError,
+)
 from executionkit.types import PatternResult, TokenUsage, VotingStrategy
 
 if TYPE_CHECKING:
@@ -334,6 +339,11 @@ async def _run_batch(
             )
         entries[parsed.custom_id] = parsed
 
+    usage = TokenUsage(
+        input_tokens=sum(entry.input_tokens for entry in entries.values()),
+        output_tokens=sum(entry.output_tokens for entry in entries.values()),
+        llm_calls=len(entries),
+    )
     failed = sorted(
         f"{entry.custom_id} ({entry.failure_type})"
         for entry in entries.values()
@@ -342,24 +352,25 @@ async def _run_batch(
     if failed:
         raise ProviderError(
             f"batch {batch_id} has {len(failed)} non-succeeded entries: "
-            + ", ".join(failed)
+            + ", ".join(failed),
+            cost=usage,
         )
 
-    usage = TokenUsage(
-        input_tokens=sum(entry.input_tokens for entry in entries.values()),
-        output_tokens=sum(entry.output_tokens for entry in entries.values()),
-        llm_calls=len(entries),
-    )
     return batch_id, entries, usage
 
 
 def _entry_or_missing(
-    entries: Mapping[str, _BatchEntry], custom_id: str, batch_id: str
+    entries: Mapping[str, _BatchEntry],
+    custom_id: str,
+    batch_id: str,
+    usage: TokenUsage,
 ) -> _BatchEntry:
     """Look up *custom_id*, raising ProviderError if the results omitted it."""
     entry = entries.get(custom_id)
     if entry is None:
-        raise ProviderError(f"batch {batch_id} results are missing {custom_id!r}")
+        raise ProviderError(
+            f"batch {batch_id} results are missing {custom_id!r}", cost=usage
+        )
     return entry
 
 
@@ -428,10 +439,14 @@ async def consensus_batch(
         client, requests, poll_interval=poll_interval, timeout=timeout
     )
     contents = [
-        _entry_or_missing(entries, f"consensus-{index}", batch_id).text
+        _entry_or_missing(entries, f"consensus-{index}", batch_id, usage).text
         for index in range(num_samples)
     ]
-    tally = tally_votes(contents, strategy)
+    try:
+        tally = tally_votes(contents, strategy)
+    except ConsensusFailedError as exc:
+        exc.cost = usage
+        raise
 
     return PatternResult[str](
         value=tally.winner,
@@ -503,7 +518,7 @@ async def map_batch(
         client, requests, poll_interval=poll_interval, timeout=timeout
     )
     values = tuple(
-        _entry_or_missing(entries, f"map-{index}", batch_id).text
+        _entry_or_missing(entries, f"map-{index}", batch_id, usage).text
         for index in range(len(prompts))
     )
 

@@ -11,7 +11,7 @@ from executionkit.engine.messages import user_message
 from executionkit.engine.parallel import gather_strict, raise_pattern_error
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.engine.voting import tally_votes
-from executionkit.patterns.base import checked_complete
+from executionkit.patterns.base import checked_complete, report_usage_on_error
 from executionkit.types import PatternResult, TokenUsage, VotingStrategy
 
 if TYPE_CHECKING:
@@ -102,16 +102,17 @@ async def consensus(
         for _ in range(num_samples)
     ]
 
-    try:
-        responses = await gather_strict(coros, max_concurrency=max_concurrency)
-    except ExceptionGroup as eg:
-        raise_pattern_error(eg)
-        raise
-    contents = [r.content for r in responses]
+    with report_usage_on_error(tracker):
+        try:
+            responses = await gather_strict(coros, max_concurrency=max_concurrency)
+        except ExceptionGroup as eg:
+            raise_pattern_error(eg)
+            raise
+        contents = [r.content for r in responses]
 
-    # Voting semantics live in engine/voting.py, shared verbatim with the
-    # Message Batches fan-out (executionkit/batches.py).
-    tally = tally_votes(contents, strategy)
+        # Voting semantics live in engine/voting.py, shared verbatim with the
+        # Message Batches fan-out (executionkit/batches.py).
+        tally = tally_votes(contents, strategy)
 
     return PatternResult[str](
         value=tally.winner,

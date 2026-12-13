@@ -8,18 +8,20 @@ import math
 import time
 import warnings
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Sequence
+    from collections.abc import AsyncIterator, Iterator, Sequence
 
     from executionkit.types import CheckpointCallback
 
 from executionkit.cost import CostTracker  # noqa: TC001
 from executionkit.engine.retry import DEFAULT_RETRY, RetryConfig, with_retry
+from executionkit.errors import ExecutionKitError
 from executionkit.observability import (
     TRACE_SCHEMA_VERSION,
     TraceCallback,
@@ -88,6 +90,34 @@ def _check_budget(
                 cost=current,
                 metadata={"budget": budget},
             )
+
+
+@contextmanager
+def report_usage_on_error(tracker: CostTracker) -> Iterator[None]:
+    """Set ``cost`` on a library error leaving the block to *tracker*'s totals.
+
+    For blocks whose LLM calls all record on *tracker*, so that a caller
+    catching the error (``Kit``, ``pipe``) still sees the billed calls.
+    """
+    try:
+        yield
+    except ExecutionKitError as exc:
+        exc.cost = tracker.to_usage()
+        raise
+
+
+@contextmanager
+def add_usage_on_error(tracker: CostTracker) -> Iterator[None]:
+    """Add *tracker*'s totals to a library error raised by a user callback.
+
+    The callback's error may already carry the cost of its own calls, which
+    *tracker* never saw.
+    """
+    try:
+        yield
+    except ExecutionKitError as exc:
+        exc.cost = tracker.to_usage() + exc.cost
+        raise
 
 
 def validate_score(score: float) -> float:
@@ -359,6 +389,8 @@ async def checked_complete(
             **kwargs,
         )
     except Exception as exc:
+        if isinstance(exc, ExecutionKitError):
+            exc.cost = tracker.to_usage()
         await emit_trace(
             trace,
             TraceEvent.create(
@@ -539,6 +571,8 @@ async def checked_stream(
             async for delta in raw_stream:
                 yield delta
         except Exception as exc:
+            if isinstance(exc, ExecutionKitError):
+                exc.cost = tracker.to_usage()
             await emit_trace(
                 trace,
                 TraceEvent.create(
