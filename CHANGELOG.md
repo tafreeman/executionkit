@@ -12,6 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   `Kit.usage` undercounted. `ProviderError`, `RateLimitError`, `PermanentError`,
   `ConsensusFailedError` and other `ExecutionKitError`s raised from a pattern or
   a message-batch helper now carry the usage recorded before the failure.
+- `Workflow.run` and `Plan.execute` now add the usage of completed steps to the
+  error from a failing step, as `pipe` does.
+- The `ExceptionGroup` from mixed failures in `consensus` or `map_reduce` now
+  carries the recorded usage in a `cost` attribute, so `Kit.usage` and `pipe` no
+  longer lose it.
 - `extract_json` raised `RecursionError` instead of `ValueError` on deeply
   nested input (a few thousand unclosed or closed `[`/`{` levels, e.g. from a
   runaway model response). It now raises `ValueError` like every other

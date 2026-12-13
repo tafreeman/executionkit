@@ -6,11 +6,11 @@ accumulating costs and optionally sharing a token budget across all steps.
 
 from __future__ import annotations
 
-import copy
 import inspect
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
 
+from executionkit.errors import error_cost, with_cost
 from executionkit.provider import ExecutionKitError, LLMProvider
 
 if TYPE_CHECKING:
@@ -121,7 +121,9 @@ async def pipe(
         The result ``metadata`` gains ``step_costs``: a ``tuple`` of per-step
         :class:`~executionkit.types.TokenUsage` deltas in execution order. On the
         error path the same ``step_costs`` (including the failing step's partial
-        spend) is attached to the re-raised exception's ``metadata``.
+        spend) is attached to the re-raised exception's ``metadata``. An
+        ``ExceptionGroup`` from a step gets the cumulative ``cost`` but has no
+        ``metadata``.
     """
     if not steps:
         return PatternResult(value=prompt)
@@ -142,16 +144,19 @@ async def pipe(
             result: PatternResult[Any] = await step(
                 provider, current_prompt, **filtered_kwargs
             )
-        except ExecutionKitError as exc:
+        except (ExecutionKitError, ExceptionGroup) as exc:
             # Record the failing step's partial spend, then raise a shallow copy
             # carrying the accumulated cost.  The original exception is NOT
             # mutated (immutability): a fresh metadata dict is assigned, and the
             # cause chain and traceback are preserved.
-            step_costs.append(exc.cost)
-            new_exc = copy.copy(exc)
-            new_exc.cost = total_cost + exc.cost
-            new_exc.metadata = {**exc.metadata, "step_costs": tuple(step_costs)}
-            raise new_exc.with_traceback(exc.__traceback__) from exc.__cause__
+            step_costs.append(error_cost(exc))
+            new_exc = with_cost(exc, total_cost + step_costs[-1])
+            if isinstance(new_exc, ExecutionKitError):
+                new_exc.metadata = {
+                    **new_exc.metadata,
+                    "step_costs": tuple(step_costs),
+                }
+            raise new_exc from exc.__cause__
 
         step_costs.append(result.cost)
         total_cost = total_cost + result.cost

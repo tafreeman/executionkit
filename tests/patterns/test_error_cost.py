@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -25,8 +26,10 @@ from executionkit.errors import (
     ProviderError,
     RateLimitError,
 )
+from executionkit.planning import Plan, PlanStep
 from executionkit.provider import LLMResponse, ToolCall
-from executionkit.types import TokenUsage
+from executionkit.types import PatternResult, TokenUsage
+from executionkit.workflow import Step, Workflow, WorkflowCheckpoint
 
 NO_RETRY = RetryConfig(max_retries=0)
 MAP = "map {item}"
@@ -273,3 +276,218 @@ async def test_batch_failed_entry_reports_the_succeeded_entries() -> None:
         )
 
     assert info.value.cost == _usage(1, calls=2)
+
+
+# ---------------------------------------------------------------------------
+# Mixed ExceptionGroups and composed runs
+# ---------------------------------------------------------------------------
+
+
+def _mixed_failure() -> ScriptedProvider:
+    """One billed sample, then two concurrent failures of different types."""
+    return ScriptedProvider(_billed(), ProviderError("boom"), RateLimitError("slow"))
+
+
+async def _sample_three(llm: Any, prompt: str, **kwargs: Any) -> Any:
+    return await consensus(llm, prompt, num_samples=3, retry=NO_RETRY)
+
+
+def _paid(billed: int) -> Any:
+    """A workflow/plan step that succeeds after *billed* calls."""
+
+    def run(context: dict[str, Any]) -> PatternResult[str]:
+        return PatternResult(value="ok", cost=_usage(billed))
+
+    return run
+
+
+def _failing(billed: int, error_type: type[Exception] = ProviderError) -> Any:
+    """A workflow/plan step that fails after *billed* calls."""
+
+    def run(context: dict[str, Any]) -> None:
+        if issubclass(error_type, ExecutionKitError):
+            raise error_type("boom", cost=_usage(billed))
+        raise error_type("boom")
+
+    return run
+
+
+async def test_mixed_consensus_failure_keeps_usage() -> None:
+    kit = Kit(_mixed_failure())
+
+    with pytest.raises(ExceptionGroup) as info:
+        await kit.consensus("q", num_samples=3, retry=NO_RETRY)
+
+    assert vars(info.value)["cost"] == _usage(1, calls=3)
+    assert kit.usage == _usage(1, calls=3)
+
+
+async def test_mixed_map_failure_keeps_usage() -> None:
+    kit = Kit(_mixed_failure())
+
+    with pytest.raises(ExceptionGroup):
+        await kit.map_reduce(
+            ["x", "y", "z"],
+            map_prompt_template=MAP,
+            reduce_prompt_template=REDUCE,
+            retry=NO_RETRY,
+        )
+
+    assert kit.usage == _usage(1, calls=3)
+
+
+async def test_pipe_adds_earlier_steps_to_a_mixed_failure() -> None:
+    kit = Kit(
+        ScriptedProvider(
+            _billed(),
+            _billed(),
+            _billed(),
+            _billed(),
+            ProviderError("boom"),
+            RateLimitError("slow"),
+        )
+    )
+
+    with pytest.raises(ExceptionGroup):
+        await kit.pipe("q", _sample_three, _sample_three)
+
+    assert kit.usage == _usage(4, calls=6)
+
+
+async def test_callback_mixed_failure_adds_the_loops_usage() -> None:
+    judges = _mixed_failure()
+
+    async def evaluator(text: str, llm: Any) -> float:
+        await _sample_three(judges, text)
+        return 1.0
+
+    kit = Kit(ScriptedProvider(_billed()))
+
+    with pytest.raises(ExceptionGroup):
+        await kit.refine("q", evaluator=evaluator, retry=NO_RETRY)
+
+    assert kit.usage == _usage(2, calls=4)
+
+
+async def test_workflow_failure_adds_earlier_steps() -> None:
+    workflow = Workflow(
+        [Step("a", _paid(2)), Step("b", _failing(1), depends_on=("a",))]
+    )
+
+    with pytest.raises(ProviderError) as info:
+        await workflow.run()
+
+    assert info.value.cost == _usage(3)
+
+
+async def test_workflow_failure_adds_completed_steps_of_the_same_batch() -> None:
+    workflow = Workflow([Step("a", _paid(2)), Step("b", _failing(1))])
+
+    with pytest.raises(ProviderError) as info:
+        await workflow.run()
+
+    assert info.value.cost == _usage(3)
+
+
+async def test_workflow_adds_every_failed_step_of_a_batch() -> None:
+    workflow = Workflow([Step("a", _failing(1)), Step("b", _failing(2))])
+
+    with pytest.raises(ProviderError) as info:
+        await workflow.run()
+
+    assert info.value.cost == _usage(3)
+
+
+async def test_workflow_mixed_failure_carries_usage() -> None:
+    workflow = Workflow(
+        [
+            Step("a", _paid(1)),
+            Step("b", _failing(2), depends_on=("a",)),
+            Step("c", _failing(0, ValueError), depends_on=("a",)),
+        ]
+    )
+
+    with pytest.raises(ExceptionGroup) as info:
+        await workflow.run()
+
+    assert vars(info.value)["cost"] == _usage(3)
+
+
+async def test_resumed_workflow_failure_includes_checkpoint_usage() -> None:
+    checkpoint = WorkflowCheckpoint(
+        step_index=1, outputs=MappingProxyType({"a": "ok"}), cost=_usage(2)
+    )
+    workflow = Workflow(
+        [Step("a", _paid(2)), Step("b", _failing(1), depends_on=("a",))]
+    )
+
+    with pytest.raises(ProviderError) as info:
+        await workflow.run(resume_from=checkpoint)
+
+    assert info.value.cost == _usage(3)
+
+
+async def test_workflow_unresolved_dependencies_report_completed_steps() -> None:
+    workflow = Workflow([Step("a", _paid(2)), Step("b", _paid(1), depends_on=("b",))])
+
+    with pytest.raises(ExecutionKitError) as info:
+        await workflow.run()
+
+    assert info.value.cost == _usage(2)
+
+
+async def test_plan_failure_adds_earlier_steps_without_mutating_the_error() -> None:
+    original = ProviderError("boom", cost=_usage(1))
+
+    def fail(context: dict[str, Any]) -> None:
+        raise original
+
+    plan = Plan([PlanStep("a", "do a", _paid(2)), PlanStep("b", "do b", fail)])
+
+    with pytest.raises(ProviderError) as info:
+        await plan.execute()
+
+    assert info.value.cost == _usage(3)
+    assert original.cost == _usage(1)
+
+
+async def test_plan_mixed_failure_adds_earlier_steps() -> None:
+    llm = _mixed_failure()
+
+    async def sample(context: dict[str, Any]) -> Any:
+        return await _sample_three(llm, "q")
+
+    plan = Plan([PlanStep("a", "do a", _paid(2)), PlanStep("b", "do b", sample)])
+
+    with pytest.raises(ExceptionGroup) as info:
+        await plan.execute()
+
+    assert vars(info.value)["cost"] == _usage(3, calls=5)
+
+
+class _QuotaError(ProviderError):
+    """A caller's own error type with a required argument."""
+
+    def __init__(self, message: str, *, limit: int) -> None:
+        super().__init__(message, cost=_usage(1))
+        self.limit = limit
+
+
+@pytest.mark.parametrize("runner", ["workflow", "plan"])
+async def test_custom_error_subclass_survives_cost_accumulation(runner: str) -> None:
+    def fail(context: dict[str, Any]) -> None:
+        raise _QuotaError("quota", limit=7)
+
+    run = (
+        Workflow([Step("a", _paid(2)), Step("b", fail, depends_on=("a",))]).run
+        if runner == "workflow"
+        else Plan(
+            [PlanStep("a", "do a", _paid(2)), PlanStep("b", "do b", fail)]
+        ).execute
+    )
+
+    with pytest.raises(_QuotaError) as info:
+        await run()
+
+    assert (str(info.value), info.value.limit) == ("quota", 7)
+    assert info.value.cost == _usage(3)

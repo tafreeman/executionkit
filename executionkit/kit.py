@@ -8,7 +8,7 @@ from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.compose import pipe
 from executionkit.cost import CostTracker
 from executionkit.engine.messages import user_message
-from executionkit.errors import ExecutionKitError
+from executionkit.errors import ExecutionKitError, error_cost
 from executionkit.patterns.base import checked_stream
 from executionkit.patterns.consensus import consensus
 from executionkit.patterns.map_reduce import map_reduce
@@ -97,7 +97,8 @@ class Kit:
         ExecutionKit pattern errors (e.g. ``BudgetExhaustedError``,
         ``MaxIterationsError``) carry the partial ``cost`` accrued before they
         were raised. Recording it here keeps :attr:`usage` honest even when a
-        pattern aborts, instead of silently dropping the spend.
+        pattern aborts, instead of silently dropping the spend. The same applies
+        to the ``ExceptionGroup`` raised when concurrent calls fail differently.
 
         Every dispatch funnels through here, so the rate limiter (if any) is
         awaited first — pacing all of consensus/refine/react/turn/map_reduce/pipe
@@ -106,8 +107,8 @@ class Kit:
         await self._acquire_rate_limit()
         try:
             result = await coro
-        except ExecutionKitError as exc:
-            self._record(exc.cost)
+        except (ExecutionKitError, ExceptionGroup) as exc:
+            self._record(error_cost(exc))
             raise
         self._record(result.cost)
         return result

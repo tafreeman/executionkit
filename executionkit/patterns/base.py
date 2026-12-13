@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 from executionkit.cost import CostTracker  # noqa: TC001
 from executionkit.engine.retry import DEFAULT_RETRY, RetryConfig, with_retry
-from executionkit.errors import ExecutionKitError
+from executionkit.errors import ExecutionKitError, error_cost, set_error_cost
 from executionkit.observability import (
     TRACE_SCHEMA_VERSION,
     TraceCallback,
@@ -94,15 +94,15 @@ def _check_budget(
 
 @contextmanager
 def report_usage_on_error(tracker: CostTracker) -> Iterator[None]:
-    """Set ``cost`` on a library error leaving the block to *tracker*'s totals.
+    """Set ``cost`` on a library error or ``ExceptionGroup`` to *tracker*'s totals.
 
     For blocks whose LLM calls all record on *tracker*, so that a caller
     catching the error (``Kit``, ``pipe``) still sees the billed calls.
     """
     try:
         yield
-    except ExecutionKitError as exc:
-        exc.cost = tracker.to_usage()
+    except (ExecutionKitError, ExceptionGroup) as exc:
+        set_error_cost(exc, tracker.to_usage())
         raise
 
 
@@ -115,8 +115,8 @@ def add_usage_on_error(tracker: CostTracker) -> Iterator[None]:
     """
     try:
         yield
-    except ExecutionKitError as exc:
-        exc.cost = tracker.to_usage() + exc.cost
+    except (ExecutionKitError, ExceptionGroup) as exc:
+        set_error_cost(exc, tracker.to_usage() + error_cost(exc))
         raise
 
 
