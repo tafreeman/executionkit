@@ -12,10 +12,10 @@ Both the request and the response use the OpenAI chat-completions format. The
 endpoint must return a `choices` array that contains message content, and it may
 report token usage in either OpenAI-style or Anthropic-style fields.
 
-ExecutionKit does not discover models or translate native provider formats, so
-choose a model that the endpoint supports and test the capabilities you require.
-Do not assume that an endpoint supports tools or streaming because it supports
-basic chat completions.
+ExecutionKit does not discover models or translate native provider formats.
+Choose a model the endpoint supports and test the features you need. Do not
+assume that an endpoint supports tools or streaming because it supports basic
+chat completions.
 
 ## OpenAI
 
@@ -33,8 +33,7 @@ provider = Provider(
 
 ## Ollama
 
-Ollama exposes an OpenAI-compatible endpoint at the `/v1` path, so the
-configuration needs only that base URL and an installed model:
+Ollama exposes an OpenAI-compatible endpoint at `/v1`:
 
 ```python
 provider = Provider(
@@ -117,8 +116,7 @@ Anthropic's Messages API is different from the OpenAI chat-completions API. For
 live requests, you can use an OpenAI-compatible gateway or write your own
 `LLMProvider` adapter.
 
-For offline fan-out workloads, ExecutionKit provides a separate native
-integration, which is described in
+For offline fan-out work, ExecutionKit has a separate native integration. See
 [Anthropic Message Batches](../integrations/message-batches.md).
 
 ## Azure OpenAI
@@ -130,11 +128,10 @@ for the native API.
 
 ## Provider options
 
-The `base_url` and `model` arguments are required, while `api_key`,
-`default_temperature`, `default_max_tokens`, and `timeout` are optional. Their
-defaults and meanings are documented in the
-[configuration reference](../api/configuration.md#provider). Any `temperature`
-or `max_tokens` value set at the pattern level overrides the provider defaults.
+`base_url` and `model` are required. `api_key`, `default_temperature`,
+`default_max_tokens`, and `timeout` are optional. Defaults and meanings are in
+the [configuration reference](../api/configuration.md#provider). Pattern-level
+`temperature` and `max_tokens` override the provider defaults.
 
 ## Connection lifecycle
 

@@ -2,8 +2,7 @@
 
 The evaluation helpers run a function, check its result, and return structured
 pass/fail data that your tests can inspect. They do not choose datasets, define
-product quality, or make model results repeatable, so those decisions stay with
-you.
+product quality, or make model results repeatable.
 
 ## Run repeatable cases
 
@@ -36,8 +35,7 @@ print(report.summary())
 assert report.passed
 ```
 
-Both `run` and `check` may be synchronous or asynchronous functions, and the
-value returned by `check` is interpreted as follows:
+`run` and `check` may be sync or async. The check result is interpreted as:
 
 | Return value | Outcome |
 |---|---|
@@ -46,7 +44,7 @@ value returned by `check` is interpreted as follows:
 | Non-empty string | Fail with that string as the reason |
 
 An exception raised in `run` or `check` produces a failed `EvalResult`, and the
-remaining cases still execute. For repeatable cases, use `MockProvider` or pure
+remaining cases still run. For repeatable cases, use `MockProvider` or pure
 functions, and require that `report.passed` is true.
 
 ## Use an accuracy threshold
@@ -66,14 +64,13 @@ With a threshold configured, `report.passed` still means that every case passed,
 while `report.accuracy_passed` compares the measured accuracy with
 `min_accuracy`.
 
-Do not lower a threshold merely to make an unstable run pass. When the model,
-endpoint, prompt version, dataset version, or sample size matters, record it
-separately, outside the basic `EvalReport`.
+Do not lower a threshold merely to make an unstable run pass. Record the model,
+endpoint, prompt version, dataset version, and sample size outside the basic
+`EvalReport` when those values matter.
 
 ## Evaluate conversation state
 
-To evaluate behavior across a conversation, `ConversationScript` drives several
-text-only turns through one `Kit`:
+`ConversationScript` drives several text-only turns through one `Kit`:
 
 ```python
 from executionkit import (
@@ -133,8 +130,7 @@ variation, even when the package behavior is unchanged.
 
 ## Repository eval tiers
 
-The repository organizes its own evaluations into several tiers, and each tier
-answers a different question:
+The repository uses several tiers for different questions:
 
 | Tier | Question | Required for normal CI |
 |---|---|---|

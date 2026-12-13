@@ -6,11 +6,11 @@ tags:
 
 # Compose pattern calls
 
-`pipe()` executes an unconditional sequence of pattern calls, converting the
-`value` produced by each step to a string and passing it to the following step.
+`pipe()` runs an unconditional sequence. It converts each step's `value` to a
+string and passes that string to the next step.
 
-The following example first extracts facts in JSON format and then generates a
-short summary from those extracted facts:
+The example extracts facts as JSON, then writes a short summary from those
+facts:
 
 ```python
 import asyncio
@@ -92,22 +92,21 @@ asyncio.run(main())
 
 ## What `pipe()` guarantees
 
-- Steps execute in the supplied order with the same provider.
+- Steps run in the supplied order with the same provider.
 - Shared keyword arguments are filtered according to each step's signature.
 - `max_budget` becomes each step's remaining `max_cost`, and the final cost is
   the sum of all step costs.
 - An `ExecutionKitError` carries cumulative cost and the completed
   `step_costs`.
 
-The metadata keys and budget arithmetic are documented on the
-[Pipe](../patterns/pipe.md) page.
+Metadata keys and budget arithmetic are on the [Pipe](../patterns/pipe.md) page.
 
 ## When not to use a pipe
 
 Write an ordinary asynchronous function instead when a step can be skipped,
 repeated, routed to a different provider, or compensated after a failure. Use
 `Workflow` when named steps have explicit dependencies and independent steps
-that are ready should execute concurrently.
+that are ready should run concurrently.
 
 For dependency-based execution, see
 [Workflows and approvals](../guides/workflows.md).

@@ -8,7 +8,7 @@ key. It is the only transport in the library that requires neither
 [0.4.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23).
 
 [ADR-016](../adr/016-claude-agent-sdk-transport.md) explains why an SDK
-dependency is permitted for this transport, even though
+dependency is allowed for this transport even though
 [ADR-004](../adr/004-zero-runtime-dependencies.md) keeps the base install
 dependency-free.
 
@@ -25,10 +25,9 @@ and you need to sign in to it once:
 claude
 ```
 
-pip cannot express that machine-level prerequisite, so if the CLI is missing,
-the provider raises `PermanentError` with the installation instruction. The CLI
-handles credential resolution entirely, and ExecutionKit never reads, stores, or
-forwards those credentials.
+pip cannot express that machine-level prerequisite. If the CLI is missing, the
+provider raises `PermanentError` with the install instruction. The CLI resolves
+credentials entirely, and ExecutionKit never reads, stores, or forwards them.
 
 ### If your process already has an API key
 
@@ -70,8 +69,8 @@ same way as `Provider`.
 
 ## What this transport cannot do
 
-The Agent SDK is an agent harness rather than a raw completions endpoint, so
-three ExecutionKit controls have no direct equivalent:
+The Agent SDK is an agent harness, not a raw completions endpoint. Three
+controls have no equivalent:
 
 | ExecutionKit input | Behaviour | Use instead |
 |---|---|---|
@@ -79,16 +78,16 @@ three ExecutionKit controls have no direct equivalent:
 | `max_tokens` | Warns; the harness bounds by turns and spend | `max_budget_usd` |
 | `tools` | Raises `PermanentError` | `Provider` for `react_loop()` |
 
-These limitations have two practical consequences:
+Two consequences:
 
 - **`consensus()` is weaker evidence here.** Sample diversity normally comes
   from temperature. Over this transport, samples vary only through the model's
   own nondeterminism, so a unanimous vote tells you less than the same vote over
   `Provider`.
-- **`react_loop()` is unavailable.** The Agent SDK executes its own tools
-  instead of returning tool calls for the caller to execute. The provider does
-  not set `supports_tools`, so `react_loop()` rejects it at the start instead of
-  failing in the middle of the loop.
+- **`react_loop()` is unavailable.** The Agent SDK runs its own tools instead of
+  returning tool calls for the caller to run. The provider does not set
+  `supports_tools`, so `react_loop()` rejects it up front instead of failing
+  mid-loop.
 
 ## Harness controls
 
@@ -111,8 +110,8 @@ that a completion has no filesystem, shell, or network side effects.
 
 ## Message translation
 
-ExecutionKit uses OpenAI-style `messages`, whereas the harness accepts a prompt
-and a system prompt. The provider moves `system` turns into `system_prompt` and
+ExecutionKit uses OpenAI-style `messages`. The harness accepts a prompt and a
+system prompt. The provider moves `system` turns into `system_prompt` and
 passes a single user turn through verbatim. It renders a multi-turn history as a
 labelled transcript, because the SDK's streaming-input mode accepts only *user*
 messages and a prior assistant turn has no lossless representation.

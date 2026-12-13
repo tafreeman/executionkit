@@ -33,8 +33,7 @@ data.
 ExecutionKit runs inside the caller's Python process, where it sends prompts to
 a configured model endpoint and may run async Python tools that the caller
 registers. The package does not isolate the process, authenticate end users, or
-authorize application-level actions, so those controls belong to your
-application.
+authorize application-level actions.
 
 The main trust boundaries are:
 
@@ -47,15 +46,14 @@ The main trust boundaries are:
 
 ## Credentials and provider responses
 
-- Pass credentials through environment variables or a secret
-  manager.
+- Pass credentials through environment variables or a secret manager.
 - `Provider.__repr__` masks its configured `api_key`.
 - Library-owned provider error messages apply best-effort credential-pattern
   redaction. Redaction is not a substitute for safe logging.
 - `LLMResponse.raw` contains the unmodified provider payload. ExecutionKit does
   not log it, but caller code must redact it before logging or tracing.
-- Trace callbacks are caller-owned, so review the payload before you forward it
-  to a third-party telemetry service.
+- Trace callbacks are caller-owned. Review the payload before forwarding it to
+  a third-party telemetry service.
 - `Provider` accepts both HTTP and HTTPS URLs so that local endpoints work. Use
   HTTPS for remote endpoints, and enforce any host allowlist in the calling
   application.
@@ -65,8 +63,7 @@ custom transports, tool arguments, or complete model transcripts.
 
 ## Model output
 
-Treat every model response as untrusted input, including a response that has
-already been parsed or scored.
+Treat every model response as untrusted input.
 
 - `structured()` parses JSON and can run a caller-supplied validator, but a
   parsed value is not automatically safe or authorized.
@@ -78,8 +75,7 @@ already been parsed or scored.
 - Do not call `eval()`, `exec()`, or a shell with model-generated text.
 
 Use deterministic application checks for permissions, money movement, data
-access, and other high-impact decisions, so that model output never authorizes
-them by itself.
+access, and other high-impact decisions.
 
 ## Tool execution
 

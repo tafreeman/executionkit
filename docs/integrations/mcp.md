@@ -5,8 +5,8 @@ with the Python standard library.
 
 ## Start it
 
-Before you launch the server, configure the OpenAI-compatible endpoint that will
-handle its model requests:
+Configure the OpenAI-compatible endpoint that will handle the server's model
+requests:
 
 === "macOS or Linux"
 
@@ -41,16 +41,15 @@ structured error that explains the missing configuration.
 | `consensus` | `prompt`, optional `n`, `strategy`, `temperature` | `n` is clamped to 1 through 9. |
 | `react_loop` | `prompt`, optional `max_rounds` | Rounds are clamped to 1 through 8. Tools inside the loop are fixed. |
 
-The `react_loop` tool exposed over MCP can use only the built-in calculator and
-echo tools, because MCP callers cannot register Python functions.
+The MCP `react_loop` can use only the built-in calculator and echo tools. MCP
+callers cannot register Python functions.
 
 The calculator parses arithmetic expressions with an abstract syntax tree (AST)
 allowlist, and it does not call `eval()`.
 
 ## Protocol scope
 
-The server supports the `tools` capability over the stdio transport, and it does
-not advertise any of the following:
+The server supports the `tools` capability over stdio. It does not advertise:
 
 - resources;
 - prompts;
@@ -79,13 +78,12 @@ refuses `tools/call` until `initialize` succeeds, and the client treats that
 response as coming from a handshake-era server.
 
 JSON-RPC parse, request, method, and parameter errors use the standard error
-codes, whereas tool execution failures are returned as MCP tool results with
-`isError: true`.
+codes. Tool execution failures use MCP tool results with `isError: true`.
 
 ## Client configuration shape
 
-MCP clients use different configuration files, but the process definition
-generally has the following structure:
+MCP clients use different configuration files. The process definition has this
+general shape:
 
 ```json
 {
@@ -104,16 +102,15 @@ is installed.
 
 ## Security boundary
 
-The server intentionally exposes a smaller surface than the library API
-does:
+The server intentionally exposes a smaller surface than the library API:
 
 - no remote transport is opened;
 - no arbitrary Python tool is accepted over the protocol;
 - numeric tool arguments are bounded; and
 - provider configuration comes from the server process environment.
 
-The backing model still receives the prompts that the MCP client supplies, so
-apply your normal endpoint access controls and logging rules.
+The backing model still receives the prompts that the MCP client supplies.
+Apply your normal endpoint access controls and logging rules.
 
 ## Related
 

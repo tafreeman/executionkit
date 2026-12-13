@@ -1,9 +1,8 @@
 # Configuration reference
 
-This reference lists the public configuration defaults that affect provider
-calls, retries, pacing, budgets, sessions, and workflows. For the parameters of
-an individual pattern, see the Parameters table on its own
-[pattern page](../patterns/index.md).
+These are the public defaults that affect provider calls, retries, pacing,
+budgets, sessions, and workflows. For the parameters of one pattern, see the
+Parameters table on its own [pattern page](../patterns/index.md).
 
 ## Provider
 
@@ -18,13 +17,13 @@ Provider(
 )
 ```
 
-- `base_url` must use `http` or `https`, and the client appends
-  `/chat/completions` to it and does not follow redirects.
+- `base_url` must use `http` or `https`. The client appends
+  `/chat/completions` and does not follow redirects.
 - An empty `api_key` means the client omits the authorization header.
-- `timeout` is the duration allowed for each individual request, in seconds.
+- `timeout` is the time allowed for each request, in seconds.
 - `default_temperature` and `default_max_tokens` apply only when
   `Provider.complete()` or `Provider.stream()` receives `None` for the
-  corresponding argument. Public patterns pass their own defaults, so configure
+  corresponding argument. Public patterns pass their own defaults, so set
   `temperature` and `max_tokens` on the pattern call.
 
 ## RetryConfig
@@ -71,15 +70,15 @@ carried by the error before it permits the next attempt.
 TokenBucket(rate: float, capacity: float)
 ```
 
-- `rate` is the number of tokens replenished per second, and it must be greater
-  than zero.
+- `rate` is the number of tokens added per second, and it must be greater than
+  zero.
 - `capacity` is the maximum burst size, and it must be at least one.
 - Each call to `acquire()` consumes one token.
 - The object is intended for a single asyncio event loop and is not thread-safe.
 
-A bucket configured on `RetryConfig` controls individual provider attempts,
-whereas a bucket on `Kit(rate_limiter=...)` controls top-level Kit method calls,
-so the two limits are independent of each other.
+A bucket on `RetryConfig` controls individual provider attempts. A bucket on
+`Kit(rate_limiter=...)` controls top-level Kit method calls. They are separate
+limits.
 
 ## Call and token budgets
 
@@ -103,7 +102,7 @@ Each pattern page has a Parameters table with defaults:
 
 For every pattern, `retry=None` selects `DEFAULT_RETRY`, and `max_cost=None`
 means that no pattern budget applies. The `structured(max_retries=...)` argument
-counts repair calls, so it is separate from `RetryConfig.max_retries`, which
+counts repair calls. It is separate from `RetryConfig.max_retries`, which
 handles transport and provider failures.
 
 ## Session defaults
@@ -123,15 +122,14 @@ updates that conversation history. The other Kit methods are independent,
 single-shot calls.
 
 `stream_consensus()` and `stream_react_loop()` each stream a single model
-generation, so they do not perform voting or tool execution. See
+generation. They do not vote or run tools. See
 [Streaming](../guides/streaming.md).
 
 ## Workflow and approval defaults
 
 `Workflow` has no process-wide configuration, and it runs all currently ready
 steps as one concurrent batch. `Workflow.run()` can receive an
-`initial_context`, a checkpoint callback, or a previously saved checkpoint from
-which to resume.
+`initial_context`, a checkpoint callback, or a checkpoint to resume.
 
 `ApprovalGate` applies no timeout unless `timeout_seconds` is set, and its
 default timeout policy is `"raise"`. The other two policies are `"deny"` and

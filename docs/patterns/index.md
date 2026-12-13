@@ -1,8 +1,7 @@
 # Patterns overview
 
 ExecutionKit provides six asynchronous call patterns, and each one takes a
-provider and returns a `PatternResult`. The following table helps you choose the
-pattern that fits your task.
+provider and returns a `PatternResult`.
 
 | Pattern | Choose it when | Model-call shape |
 |---|---|---|
@@ -51,12 +50,12 @@ Every pattern returns a `PatternResult`:
 - `cost` is `TokenUsage(input_tokens, output_tokens, llm_calls)`.
 - `metadata` is a read-only mapping with keys listed on the pattern page.
 
-The `llm_calls` field counts dispatched attempts, including retries, whereas the
-token counts come only from successful provider responses.
+The `llm_calls` field counts dispatched attempts, including retries. Token
+counts come from successful provider responses.
 
 ## Shared controls
 
-Most call patterns accept the following configuration parameters:
+Most call patterns accept:
 
 | Parameter | Meaning |
 |---|---|
@@ -67,8 +66,7 @@ Most call patterns accept the following configuration parameters:
 | `trace` | Sync or async callback receiving `TraceEvent`. |
 
 Some patterns also accept `on_checkpoint` callbacks. These callbacks expose the
-progress state but do not persist it, so storage is the responsibility of the
-caller.
+progress state but do not persist it; storage belongs to the caller.
 
 Read [Execution controls](../guides/execution-controls.md) before you rely on
 budgets. Call-count limits are enforced strictly within one asyncio event loop,
@@ -85,6 +83,6 @@ async web handlers, or any other environment with an active event loop.
 
 Provider failures derive from `LLMError`, and pattern failures derive from
 `PatternError`. Both of these derive from `ExecutionKitError` and carry partial
-`cost` and `metadata` information.
+`cost` and `metadata`.
 
 See [Execution helper API](../api/execution.md#exceptions).

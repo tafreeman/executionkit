@@ -34,8 +34,8 @@ python -m mkdocs build --strict
 percent. Focused test runs are helpful while you develop, but only the full
 suite checks that package-wide gate.
 
-Tests marked `live` are skipped unless `EXECUTIONKIT_LIVE_EVAL=1` is set. If you
-want to be sure that a run uses no network, deselect them:
+Tests marked `live` are skipped unless `EXECUTIONKIT_LIVE_EVAL=1` is set. For an
+explicit no-network run, deselect them:
 
 ```bash
 python -m pytest -m "not live" -q
@@ -86,7 +86,7 @@ provider = MockProvider(responses=["first response", "second response"])
 
 ## Architecture boundaries
 
-ExecutionKit is an in-process library, so do not add dashboards, persistent
+ExecutionKit is an in-process library. Do not add dashboards, persistent
 schedulers, retrieval storage, a native provider-adapter matrix, or multi-agent
 coordination. Those belong in the calling application or in a higher-level
 runtime.
@@ -109,13 +109,13 @@ before you use it, prefer short sentences, and state the limits of a feature
 next to what it can do.
 
 `CONTRIBUTING.md`, `SECURITY.md`, and `CHANGELOG.md` are the sources for their
-pages on the documentation site, so edit the root file rather than the small
+pages on the documentation site. Edit the root file rather than the small
 include file under `docs/`.
 
 `python scripts/check_doc_facts.py` compares public exports, pattern pages,
 tracked pages, navigation, root-file includes, Python examples, and the
-architecture module map with the source tree. Links and anchors are checked by
-the strict MkDocs build.
+architecture module map with the source tree. The strict MkDocs build checks
+links and anchors.
 
 ## Commits and pull requests
 
@@ -142,8 +142,8 @@ Read the [security policy](https://github.com/tafreeman/executionkit/blob/main/S
 before changing HTTP handling, credential handling, tool execution, prompt
 construction, serialization, subprocess use, or release workflows.
 
-Do not commit credentials or realistic-looking placeholder secrets, and make
-sure that examples read credentials from environment variables. Do not weaken a
+Do not commit credentials or realistic-looking placeholder secrets. Examples
+must read credentials from environment variables. Do not weaken a
 security check with a broad suppression. Instead, document the specific false
 positive and keep the suppression as narrow as possible.
 

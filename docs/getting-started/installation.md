@@ -44,9 +44,9 @@ requires an OpenTelemetry SDK and exporter in your application.
 
 ## Install the latest `main`
 
-`pip install executionkit` installs the latest PyPI release, whereas `main` can
-include unreleased changes (see "Unreleased" in the changelog). To install that
-branch instead, run:
+`pip install executionkit` installs the latest PyPI release. `main` can include
+unreleased changes (see "Unreleased" in the changelog). To install that branch
+instead, run:
 
 ```bash
 python -m pip install "git+https://github.com/tafreeman/executionkit.git"

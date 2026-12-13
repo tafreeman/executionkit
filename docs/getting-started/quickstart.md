@@ -1,8 +1,7 @@
 # Quick start
 
-In this guide you run a consensus call over three independent samples, and then
-you try the other patterns and the synchronous wrappers, so that you can see how
-each one is configured.
+You run a three-sample consensus call first, then try the other patterns and the
+synchronous wrappers.
 
 ## 1. Install
 
@@ -61,7 +60,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Then run the script from your terminal:
+Run it:
 
 ```bash
 python quickstart.py
@@ -196,9 +195,9 @@ result = consensus_sync(provider, "Return only the result of 2 + 2.")
 print(result.value)
 ```
 
-The sync wrappers call `asyncio.run()`, so they raise `RuntimeError` if an event
-loop is already running. This includes async web handlers and most notebook
-kernels, and in those places you should use `await` instead.
+Sync wrappers call `asyncio.run()`. They raise `RuntimeError` inside an already
+running event loop, including async web handlers and most notebook kernels. Use
+`await` in those environments.
 
 ## Next
 

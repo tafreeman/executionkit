@@ -1,13 +1,12 @@
 # Execution controls
 
-This guide covers call budgets, retries, pacing, cost estimates, cumulative
-usage, and execution traces. These controls measure or limit execution, but they
-do not measure the quality of an answer.
+These controls limit or measure execution: call budgets, retries, pacing, cost
+estimates, cumulative usage, and traces. They do not measure the quality of an
+answer.
 
 ## Call and token budgets
 
-A budget places a limit on usage. Patterns accept it as
-`max_cost=TokenUsage(...)`, and `pipe()` accepts the equivalent argument as
+Patterns accept `max_cost=TokenUsage(...)`. `pipe()` accepts the same idea as
 `max_budget`.
 
 ```python
@@ -35,8 +34,8 @@ Each field of the budget is interpreted according to its value:
 
 Call accounting is strict within one asyncio event loop. The package checks and
 reserves a call slot without an `await` between those two operations, so
-concurrent samples cannot claim the same slot, and every dispatched retry
-reserves another one.
+concurrent samples cannot claim the same slot. Every dispatched retry reserves
+another slot.
 
 Token limits are checked before each call, using the usage reported by completed
 responses. The token count of the next response is unknown before dispatch, so a
@@ -72,7 +71,7 @@ The `max_retries` setting counts the additional attempts after the initial call:
 | `3` (the default) | 4 |
 
 Retry delays use full jitter, ranging from zero to the capped exponential delay.
-The default configuration does not retry `PermanentError`, and
+The default configuration does not retry `PermanentError`.
 `asyncio.CancelledError` propagates immediately.
 
 Transport retries and pattern-level retries serve different purposes:
@@ -141,8 +140,8 @@ not included in the cumulative total.
 
 ## Estimate money from token counts
 
-ExecutionKit does not include a table of model prices, so you supply the current
-per-token rates for the provider and account tier that you use:
+ExecutionKit does not include a model-price table. Supply current per-token
+rates from the provider and account tier you use:
 
 ```python
 import os
@@ -177,7 +176,7 @@ async def handle_trace(event: TraceEvent) -> None:
 result = await consensus(provider, prompt, trace=handle_trace)
 ```
 
-The built-in event kinds include the following:
+Built-in event kinds include:
 
 - `llm_call_start`, `llm_call_end`, and `llm_call_error`;
 - `tool_call_start` and `tool_call_end`;

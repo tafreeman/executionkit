@@ -93,8 +93,7 @@ If your code does not already run an event loop, you can use the matching
 ## Understand the limits
 
 ExecutionKit makes specific guarantees rather than general claims about model
-quality, so read the pattern page before you choose defaults for production
-code.
+quality. Read the pattern page before you choose defaults for production code.
 
 - `consensus()` compares normalized response text. It does not judge meaning.
 - `refine_loop()` is only as useful as its evaluator. The built-in evaluator
@@ -128,8 +127,7 @@ code.
 | Observe calls and steps | `TraceEvent`, `TraceCallback` |
 | Run repeatable checks | `EvalCase`, `EvalReport` |
 
-To learn how these work, start with
-[Execution controls](guides/execution-controls.md),
+Start with [Execution controls](guides/execution-controls.md),
 [Workflows and approvals](guides/workflows.md),
 [Evaluation](guides/evaluation.md), and [Streaming](guides/streaming.md).
 

@@ -6,9 +6,8 @@ tags:
 
 # Map-Reduce
 
-`map_reduce()` applies a single prompt template to several independent inputs
-concurrently and then combines their outputs through one reduce prompt, which
-produces a single final answer.
+`map_reduce()` applies one prompt template to several inputs concurrently, then
+sends their outputs to one reduce prompt.
 
 ## When to use / when not to use
 
@@ -97,7 +96,7 @@ Both template placeholders are **required**, and the function raises a `ValueErr
 
 ## Empty inputs
 
-When the `inputs` collection is empty, the function skips the map phase but still executes the reduce step once. It replaces `{mapped_outputs}` with an empty string, so your reduce prompt can handle the zero-item case.
+When the `inputs` collection is empty, the function skips the map phase but still runs the reduce step once. It replaces `{mapped_outputs}` with an empty string, so your reduce prompt can handle the zero-item case.
 
 ```python
 result = await map_reduce(

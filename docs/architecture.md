@@ -2,8 +2,8 @@
 
 ExecutionKit is an in-process Python library that provides bounded LLM call
 patterns, provider transport, usage accounting, and small coordination helpers.
-Persistence, scheduling, identity, authorization, and user interfaces remain the
-responsibility of the calling application.
+The calling application owns persistence, scheduling, identity, authorization,
+and user interfaces.
 
 ## Package boundaries
 
@@ -89,8 +89,7 @@ MCP modules:
 
 ## Pattern call lifecycle
 
-A normal pattern call executes the following steps in order, from argument
-validation to trace events and checkpoints:
+A normal pattern call follows this order:
 
 1. Validate pattern arguments.
 2. Build provider messages.
@@ -114,8 +113,8 @@ known only after it completes, and the next call is then blocked. See
 [Execution controls](guides/execution-controls.md#call-and-token-budgets).
 
 `CostTracker`, `TokenBucket`, `Kit`, and workflow state are not safe for
-concurrent access from multiple operating-system threads. Use a separate
-instance in each thread, or add application-level locking.
+concurrent access from multiple operating-system threads. Use separate
+instances or add application-level locking.
 
 For rate limiting, `Kit(rate_limiter=...)` takes one token per top-level Kit
 method, while `RetryConfig(rate_limit_strategy=...)` takes one token per
@@ -152,8 +151,8 @@ the [security policy](security.md).
 
 ## State, checkpoints, and resume
 
-Pattern checkpoints are observation callbacks, so any exception they raise is
-logged and does not stop the pattern.
+Pattern checkpoints are observation callbacks. Exceptions they raise are logged
+and do not stop the pattern.
 
 Workflow checkpoints hold the completed outputs and accumulated usage after each
 ready batch, and the caller provides the persistence function. A resumed
@@ -184,10 +183,10 @@ Stateful helpers are intentionally mutable:
 ## Errors
 
 All library exceptions derive from `ExecutionKitError`, and they can carry
-partial `cost` and diagnostic `metadata`. The complete exception hierarchy is
-documented in the [execution helper API](api/execution.md#exceptions).
+partial `cost` and diagnostic `metadata`. The hierarchy is in the
+[execution helper API](api/execution.md#exceptions).
 
-Retry behavior is determined by exception type. By default, `RateLimitError` and
+Retry behavior is type-based. By default, `RateLimitError` and
 `ProviderError` are retryable, and `PermanentError` is not.
 
 ## Extension rules

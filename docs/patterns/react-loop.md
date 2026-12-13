@@ -6,11 +6,10 @@ tags:
 
 # ReAct Tool Loop
 
-`react_loop()` allows a model to request registered tools within a bounded
-execution loop. In each round, the model returns either a final answer or one or
-more tool calls. The loop validates and optionally approves those calls,
-executes them with timeouts, appends their results to the conversation, and then
-queries the model again.
+`react_loop()` lets a model request registered tools inside a bounded loop.
+Each round returns either a final answer or one or more tool calls. The loop
+validates and optionally approves the calls, runs them with timeouts, adds
+their results to the conversation, and asks the model again.
 
 ## When to use / when not to use
 
@@ -140,10 +139,9 @@ python -m pip install "executionkit[jsonschema]"
 
 Even full JSON Schema validation verifies only the structure of the data, not
 application authorization. Each tool must still validate paths, identifiers,
-permissions, SQL inputs, shell inputs, and other domain rules before it performs
-any action.
+permissions, SQL inputs, shell inputs, and other domain rules before it acts.
 
-The `execute` callable must be **async** and must return a **string**, so convert any non-string results yourself.
+`execute` must be **async** and return a **string**. Convert non-string results yourself.
 
 ## Approval gates
 
@@ -162,7 +160,7 @@ gate = ApprovalGate(
 result = await react_loop(provider, prompt, tools, approval_gate=gate)
 ```
 
-The gate receives an `ApprovalRequest` whose `subject` is the tool name and whose `metadata["arguments"]` contains the parsed tool arguments, together with `metadata["tool_call_id"]` for correlation. When the gate denies a request, the loop does not execute the tool. Instead, it appends a bounded observation such as `Tool 'name' blocked by approval: reason` and allows the model to continue.
+The gate receives an `ApprovalRequest` whose `subject` is the tool name and whose `metadata["arguments"]` contains the parsed tool arguments, together with `metadata["tool_call_id"]` for correlation. When the gate denies a request, the loop does not call the tool. Instead, it appends a bounded observation such as `Tool 'name' blocked by approval: reason` and allows the model to continue.
 
 ## Metadata keys
 
@@ -180,15 +178,15 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 
 ## Cost characteristics
 
-- **`O(rounds)` LLM calls**, bounded by `max_rounds`. Each round consists of one
-  completion, regardless of how many tools it calls.
-- **Rounds are sequential.** Tool calls within one round execute concurrently,
-  up to the `max_tool_calls_per_round` limit.
+- **`O(rounds)` LLM calls**, bounded by `max_rounds`. Each round is one
+  completion, however many tools it calls.
+- **Rounds are sequential.** Tool calls inside one round run concurrently, up
+  to `max_tool_calls_per_round`.
 - **Context grows every round** unless `max_history_messages` is configured. A
   `summarizer` can add a summary of the removed messages to the active request.
 - **Tool failures do not crash the loop.** Unknown tools, schema violations,
-  timeouts, and exceptions return an error string as the observation, which
-  gives the model an opportunity to recover.
+  timeouts, and exceptions return an error string as the observation, and the
+  model can recover.
 
 ## Errors
 
@@ -201,14 +199,14 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 
 ## Security notes
 
-- Never pass model-generated text to `eval()`, `exec()`, or a shell, and treat
+- Never pass model-generated text to `eval()`, `exec()`, or a shell. Treat
   every tool argument as untrusted input.
 - A tool exception returns only its class name to the model (for example,
   `"Tool 'X' failed: TimeoutError"`), not the exception message or traceback.
 - Set short timeouts for network tools.
 
-The [security policy](../security.md#tool-execution) describes what the loop
-checks and which responsibilities remain with the caller.
+See the [security policy](../security.md#tool-execution) for what the loop
+checks and what the caller must still do.
 
 ## Source
 
