@@ -83,9 +83,11 @@ that flag set to `True`, or `Kit.turn()` raises `TypeError`.
 
 `kit.messages` holds the current transcript. A successful turn replaces it with the
 messages `react_loop` returns, and a failed turn leaves it unchanged, so you can
-retry the same turn. `kit.usage` adds up every call made through the Kit, including
-the partial cost attached to an `ExecutionKitError`, but it does not see calls you
-make directly through `kit.provider`.
+retry the same turn, although any tool that already ran will run again. `kit.usage`
+adds up successful calls made through the Kit, plus any partial cost an
+`ExecutionKitError` carries. A turn that fails on a provider error adds nothing,
+even if earlier rounds were billed. Calls you make directly through `kit.provider`
+are not counted either.
 
 The Kit keeps the transcript in memory only, so save `kit.messages` yourself if a
 conversation has to survive a process restart. Treat the transcript as sensitive

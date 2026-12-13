@@ -73,9 +73,9 @@ It must return a finite score in the inclusive range `[0.0, 1.0]`, because
 `refine_loop()` feeds that score to its convergence check and raises
 `ValueError` for NaN or any value outside the range.
 
-`CheckpointCallback` is what `refine_loop()` and `react_loop()` call through their
-`on_checkpoint` argument with an iteration index and a plain state dictionary, and it
-may be synchronous or async.
+`refine_loop()` and `react_loop()` call the `CheckpointCallback` you pass as
+`on_checkpoint` with an iteration index and a plain state dictionary. It may be
+synchronous or async.
 
 ```text
 Callable[[int, dict[str, Any]], Awaitable[None] | None]
@@ -109,4 +109,6 @@ that the built-in patterns use.
 
 `checked_complete()` and `checked_stream()` require a caller-owned `CostTracker`.
 Each one checks the budget and reserves a call slot with no `await` in between, so
-concurrent asyncio tasks sharing one tracker cannot both claim the final slot.
+concurrent asyncio tasks sharing one tracker cannot both claim the final slot. If
+you change these helpers or write your own budget check, keep that interval free
+of `await`.

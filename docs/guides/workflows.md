@@ -104,9 +104,9 @@ checkpoint = WorkflowCheckpoint.from_dict(saved)
 result = await workflow.run(resume_from=checkpoint, checkpoint_fn=save)
 ```
 
-ExecutionKit does not write files itself, only the callback does. In an application,
-write the file atomically and protect it with the same access controls as the
-workflow data, because it holds every step output.
+ExecutionKit does not write files itself; only your callback does. In an
+application, write the file atomically and protect it with the same access controls
+as the workflow data, because it holds every step output.
 
 On resume, any step whose name appears in `checkpoint.outputs` counts as completed
 and is skipped. `step_index` records progress but does not decide which steps to

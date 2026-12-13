@@ -80,10 +80,11 @@ tools or streaming.
 
 ## Failure behavior
 
-The adapter catches only `RateLimitError`. Authentication errors, invalid requests
-and other provider failures reach the caller unchanged. If every provider is
-rate-limited, it raises the last `RateLimitError`, and the pattern's `RetryConfig`
-then retries the whole chain from the first provider.
+The adapter catches only `RateLimitError`, so any other error leaves it without
+trying the next provider. If every provider is rate-limited, it raises the last
+`RateLimitError`. The pattern's `RetryConfig` then retries the whole chain from
+the first provider for that error or a `ProviderError`, while authentication
+errors and invalid requests (`PermanentError`) reach your code unchanged.
 
 `result.cost` holds the usage returned by whichever provider completed each call.
 A failed attempt can still count as an LLM call, but it usually adds no tokens

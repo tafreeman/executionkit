@@ -6,9 +6,9 @@ tags:
 
 # Route requests by an application policy
 
-This recipe sends each request to a different provider based on a rule you define,
-such as a service tier. `Router` picks the provider before the pattern starts by
-checking your predicates in order.
+This recipe chooses the provider for each request with a rule you define, such as
+a service tier. `Router` picks the provider before the pattern starts by checking
+your predicates in order.
 
 ```python
 import asyncio

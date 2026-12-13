@@ -1,7 +1,8 @@
 # Evaluation API
 
-These types run repeatable checks against a provider, either one prompt per case or
-a scripted conversation, and report how many passed.
+These types run repeatable checks, either as independent cases, each with its own
+`run` and `check` functions, or as a scripted conversation, and report how many
+passed.
 
 ## Single-run cases
 

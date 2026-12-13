@@ -34,9 +34,8 @@ async for chunk in result.text_stream:
     print(chunk, end="")
 ```
 
-The method accepts `tools` so its signature matches `Kit.react()`, but it does not
-run them, and a streamed response that asks for a tool call may contain no text at
-all.
+The method accepts `tools` so its signature matches `Kit.react()`, but it discards
+them: the model never sees them and no tool runs.
 
 ## Cost is final after consumption
 

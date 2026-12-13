@@ -4,9 +4,10 @@
 
 ::: executionkit.kit.Kit
 
-`Kit` adds up usage for every call made through its methods, including the partial
-cost attached to an exception, but it does not see calls you make directly through
-`kit.provider`.
+`Kit` adds up the usage of successful calls made through its methods, plus any
+partial cost an `ExecutionKitError` carries, which can be zero after billed calls
+(provider errors, failed consensus). It does not see calls you make directly
+through `kit.provider`.
 
 ## Retry, pacing, and cost
 
@@ -28,7 +29,8 @@ four dispatched attempts for a retryable failure. Only `RateLimitError` and
 `ProviderError` are retried by default. The backoff ceiling doubles with each
 attempt up to `max_delay`, and the actual wait is a random value below that ceiling
 (full jitter), which spreads out retries from many tasks that failed at the same
-time.
+time. For a `RateLimitError`, the wait is never shorter than the error's
+`retry_after`, even when that exceeds `max_delay`.
 
 ::: executionkit.engine.rate_bucket.TokenBucket
 
@@ -96,7 +98,10 @@ not exported from the package root.
 ## Exceptions
 
 All package exceptions derive from `ExecutionKitError`, and each instance carries
-`cost` and `metadata`, so you can still record what a failed run spent.
+`cost` and `metadata`. `cost` is filled in only where a pattern attaches it, as
+`BudgetExhaustedError` and `MaxIterationsError` do. A `ProviderError`,
+`RateLimitError` or `ConsensusFailedError` can report zero cost even after billed
+calls.
 
 ```text
 ExecutionKitError

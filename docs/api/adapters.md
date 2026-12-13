@@ -28,8 +28,8 @@ attributes exist and does not validate the full type signature, so run a static
 type checker and integration tests against a custom adapter.
 
 Set `supports_tools = True` only when the adapter can send OpenAI-format tool
-schemas and parse tool calls. `react_loop()` and `Kit.turn()` reject a provider when
-the flag is absent or not `True`.
+schemas and parse tool calls. `react_loop()`, `Kit.react()` and `Kit.turn()` reject
+a provider when the flag is absent or not `True`.
 
 ## Response types
 
@@ -37,8 +37,9 @@ the flag is absent or not `True`.
 
 ::: executionkit.provider.ToolCall
 
-`LLMResponse.raw` is the unmodified provider payload. ExecutionKit does not put it
-in its own trace events, so if your code logs it, you have to redact it first.
+`LLMResponse.raw` is the unredacted provider payload. ExecutionKit never puts it
+in its own trace events, but if your code logs or traces it, you have to redact it
+first.
 
 `LLMResponse.usage` accepts either the OpenAI token field names
 (`prompt_tokens` and `completion_tokens`) or the Anthropic-style names
