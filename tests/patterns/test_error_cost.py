@@ -491,3 +491,49 @@ async def test_custom_error_subclass_survives_cost_accumulation(runner: str) -> 
 
     assert (str(info.value), info.value.limit) == ("quota", 7)
     assert info.value.cost == _usage(3)
+
+
+class _RegionError(ProviderError):
+    __slots__ = ("region",)
+
+
+class _SlottedError(_RegionError):
+    """A caller's error keeping state in slots, one of them never assigned."""
+
+    __slots__ = ("limit", "unused")
+
+    def __init__(self) -> None:
+        super().__init__("quota", cost=_usage(1))
+        self.region = "eu"
+        self.limit = 7
+
+
+@pytest.mark.parametrize("runner", ["pipe", "workflow", "plan"])
+async def test_slotted_error_attributes_survive_cost_accumulation(runner: str) -> None:
+    def fail(context: dict[str, Any]) -> None:
+        raise _SlottedError
+
+    async def paid_step(llm: Any, prompt: str, **kwargs: Any) -> Any:
+        return _paid(2)({})
+
+    async def failing_step(llm: Any, prompt: str, **kwargs: Any) -> Any:
+        fail({})
+
+    async def run() -> None:
+        if runner == "pipe":
+            await pipe(ScriptedProvider(), "q", paid_step, failing_step)
+        elif runner == "workflow":
+            await Workflow(
+                [Step("a", _paid(2)), Step("b", fail, depends_on=("a",))]
+            ).run()
+        else:
+            await Plan(
+                [PlanStep("a", "do a", _paid(2)), PlanStep("b", "do b", fail)]
+            ).execute()
+
+    with pytest.raises(_SlottedError) as info:
+        await run()
+
+    assert (info.value.region, info.value.limit) == ("eu", 7)
+    assert not hasattr(info.value, "unused")
+    assert info.value.cost == _usage(3)
