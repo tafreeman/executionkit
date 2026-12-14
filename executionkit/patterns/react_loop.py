@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
-import importlib.util
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from itertools import chain
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from executionkit._constants import DEFAULT_MAX_TOKENS
-from executionkit.approval import ApprovalGate, ApprovalRequest
 from executionkit.cost import CostTracker
 from executionkit.engine.messages import (
     assistant_message,
@@ -20,9 +17,25 @@ from executionkit.engine.messages import (
     system_message,
     user_message,
 )
-from executionkit.engine.parallel import gather_resilient
-from executionkit.engine.retry import RetryConfig  # noqa: TC001
-from executionkit.observability import TraceCallback, TraceEvent, emit_trace
+from executionkit.patterns._tool_dispatch import (
+    _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+    _build_tool_lookup,
+    _jsonschema_available,
+    validate_tool_arguments,
+)
+from executionkit.patterns._tool_dispatch import (
+    _schema_needs_tier_b as _schema_needs_tier_b,
+)
+from executionkit.patterns._tool_dispatch import (
+    _subset_validate_tool_args as _subset_validate_tool_args,
+)
+from executionkit.patterns._tool_sandbox import (
+    _DEFAULT_MAX_OBSERVATION_CHARS,
+    ToolSandboxPolicy,
+    execute_sandboxed_tool_call,
+    execute_tool_calls_round,
+)
+from executionkit.patterns._tool_sandbox import _truncate as _truncate
 from executionkit.patterns.base import (
     _note_truncation,
     add_usage_on_error,
@@ -37,23 +50,21 @@ from executionkit.provider import (
 from executionkit.types import PatternResult, TerminationReason, TokenUsage, Tool
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Sequence
+    from collections.abc import Awaitable, Mapping, Sequence
 
+    from executionkit.approval import ApprovalGate
+    from executionkit.engine.retry import RetryConfig
+    from executionkit.observability import TraceCallback
     from executionkit.types import CheckpointCallback
+
+__all__ = ["react_loop"]
 
 # ---------------------------------------------------------------------------
 # Module-level defaults — named constants; no magic numbers.
 # ---------------------------------------------------------------------------
 
 _DEFAULT_MAX_ROUNDS: int = 8
-_DEFAULT_MAX_OBSERVATION_CHARS: int = 12_000
 _DEFAULT_TEMPERATURE: float = 0.3
-
-# Per-round ceiling on model-requested tool calls. Everything in a round runs
-# concurrently, so an unbounded round is an unbounded concurrent fan-out — a
-# buggy or adversarial model requesting hundreds of calls must hit a wall.
-# Generous relative to real models (typically < 10 parallel calls per turn).
-_DEFAULT_MAX_TOOL_CALLS_PER_ROUND: int = 32
 
 # Prefix prepended to the summarizer output when injected as a system message.
 _SUMMARY_PREFIX: str = "Summary of earlier conversation: "
@@ -69,72 +80,8 @@ HistorySummarizer = Callable[
     "Awaitable[str | tuple[str, TokenUsage]]",
 ]
 
-_JSON_SCHEMA_TYPE_MAP: dict[str, type | tuple[type, ...]] = {
-    "string": str,
-    "number": (int, float),
-    "integer": int,
-    "boolean": bool,
-    "array": list,
-    "object": dict,
-}
-
-
-def _check_required_args(required: list[str], arguments: dict[str, Any]) -> str | None:
-    """Return an error string if any required argument is missing, else None."""
-    for key in required:
-        if key not in arguments:
-            return f"Missing required argument: '{key}'"
-    return None
-
-
-def _check_additional_args(
-    props: dict[str, Any],
-    additional: bool | dict[str, Any],
-    arguments: dict[str, Any],
-) -> str | None:
-    """Return an error string if additionalProperties is False and an extra key
-    is present, else None."""
-    if additional is not False:
-        return None
-    for key in arguments:
-        if key not in props:
-            return f"Unexpected argument: '{key}' (additionalProperties is false)"
-    return None
-
-
-def _check_arg_type(key: str, value: Any, prop_schema: dict[str, Any]) -> str | None:
-    """Return an error string if *value* does not match the JSON Schema type for
-    *key*, else None.  Returns None immediately when no mapped type is declared."""
-    expected_type: str | None = prop_schema.get("type")
-    if not expected_type or expected_type not in _JSON_SCHEMA_TYPE_MAP:
-        return None
-    # bool is a subclass of int in Python, so isinstance(True, int) is True.
-    # Reject booleans explicitly when an integer or number is expected.
-    if expected_type in ("integer", "number") and isinstance(value, bool):
-        return f"Argument '{key}' expected type '{expected_type}', got bool"
-    if not isinstance(value, _JSON_SCHEMA_TYPE_MAP[expected_type]):
-        return (
-            f"Argument '{key}' expected type '{expected_type}', "
-            f"got {type(value).__name__}"
-        )
-    return None
-
-
 # Logged at most once per process when Tier B (jsonschema) is unavailable.
 _subset_validator_warned: bool = False
-
-_JSONSCHEMA_MODULE: str = "jsonschema"
-
-
-def _jsonschema_available() -> bool:
-    """Return True if the optional ``jsonschema`` package can be imported.
-
-    Detected via :func:`importlib.util.find_spec` at call time (deliberately not
-    cached) so the result tracks the current environment and stays patchable in
-    tests.  The lookup cost is negligible next to the LLM round-trip preceding
-    each tool call.
-    """
-    return importlib.util.find_spec(_JSONSCHEMA_MODULE) is not None
 
 
 def _warn_subset_validator_once() -> None:
@@ -147,171 +94,17 @@ def _warn_subset_validator_once() -> None:
         _subset_validator_warned = True
 
 
-def _subset_validate_tool_args(
-    parameters_schema: Mapping[str, Any], arguments: dict[str, Any]
-) -> str | None:
-    """Tier A: dependency-free subset validator.
-
-    Checks required fields, ``additionalProperties: false``, and top-level
-    property types.  Returns None if valid, or an error string otherwise.
-    """
-    props: dict[str, Any] = parameters_schema.get("properties", {})
-    required: list[str] = parameters_schema.get("required", [])
-    additional: bool | dict[str, Any] = parameters_schema.get(
-        "additionalProperties", True
-    )
-
-    error = _check_required_args(required, arguments)
-    if error is not None:
-        return error
-
-    error = _check_additional_args(props, additional, arguments)
-    if error is not None:
-        return error
-
-    for key, value in arguments.items():
-        if key not in props:
-            continue
-        error = _check_arg_type(key, value, props[key])
-        if error is not None:
-            return error
-
-    return None
-
-
-def _jsonschema_validate_tool_args(
-    parameters_schema: Mapping[str, Any], arguments: dict[str, Any]
-) -> str | None:
-    """Tier B: full JSON Schema validation via the optional ``jsonschema`` package.
-
-    Covers what Tier A cannot express: nested objects, ``enum``,
-    ``minimum``/``maximum``, ``minLength``/``maxLength``, ``pattern``, and
-    ``anyOf``/``oneOf``.  A ``ValidationError`` (bad *arguments*) becomes an error
-    string; a ``SchemaError`` (a malformed *tool schema*) is logged and treated as
-    "no additional error" so a buggy schema cannot crash the loop.
-    """
-    import jsonschema  # local import: only reached when the extra is installed
-
-    # ToolCall wraps its arguments in a MappingProxyType, which jsonschema does
-    # not recognise as a JSON "object" (it type-checks against ``dict``).  Pass a
-    # plain dict so a real tool call is not spuriously rejected; nested values are
-    # already plain dicts (JSON-parsed), so a shallow copy is sufficient.
-    try:
-        jsonschema.validate(instance=dict(arguments), schema=dict(parameters_schema))
-    except jsonschema.ValidationError as exc:
-        return str(exc.message)
-    except jsonschema.SchemaError as exc:
-        logging.getLogger(__name__).warning(
-            "Invalid tool parameter schema; skipping jsonschema validation: %s",
-            exc.message,
-        )
-    return None
-
-
-_TIER_A_UNEXPRESSIBLE: tuple[str, ...] = (
-    "enum",
-    "minimum",
-    "maximum",
-    "minLength",
-    "maxLength",
-    "pattern",
-    "anyOf",
-    "oneOf",
-    "allOf",
-)
-
-
-def _schema_needs_tier_b(schema: Any, *, is_top_level: bool = True) -> bool:
-    """Return True if *schema* (recursively) uses a constraint Tier A cannot check.
-
-    Tier A's ``_subset_validate_tool_args`` is a flat, single-level validator:
-    it only checks required fields, ``additionalProperties: false``, and
-    property types at the TOP level of the schema — it never descends into
-    nested ``object`` properties, and ``_check_arg_type`` never inspects
-    ``items`` at all (it only confirms the property itself is a ``list``). So
-    any ``required``/``additionalProperties``/``properties`` below the top
-    level, or ANY ``items`` constraint at any level (even a plain scalar
-    type), is silently unchecked by Tier A — on top of the top-level-only
-    ``enum``/bounds/``pattern``/combinator gap. This walks the schema looking
-    for any of those constraints so the caller can fail closed instead of
-    silently accepting arguments Tier A rubber-stamps.
-
-    JSON Schema (draft 6+) also permits a bare boolean as a (sub)schema:
-    ``True`` accepts anything (trivially satisfied, no Tier B needed) and
-    ``False`` rejects everything (which Tier A cannot enforce, so Tier B is
-    needed). A malformed, non-Mapping/non-bool schema is treated the same as
-    ``False`` — fail closed rather than crash.
-    """
-    if not isinstance(schema, Mapping):
-        return schema is not True
-    nested_only_keys = ("properties", "required", "additionalProperties")
-    if any(key in schema for key in _TIER_A_UNEXPRESSIBLE):
-        return True
-    if not is_top_level and any(key in schema for key in nested_only_keys):
-        return True
-    if "items" in schema:
-        return True
-    properties = schema.get("properties")
-    return (
-        (schema.get("type") == "object" or "properties" in schema)
-        and isinstance(properties, Mapping)
-        and any(
-            _schema_needs_tier_b(prop_schema, is_top_level=False)
-            for prop_schema in properties.values()
-        )
-    )
-
-
 def _validate_tool_args(
     parameters_schema: Mapping[str, Any], arguments: dict[str, Any]
 ) -> str | None:
-    """Validate tool-call *arguments* against the tool's JSON Schema.
-
-    Two tiers run in order:
-
-    * **Tier A** (always available): the dependency-free subset validator.
-    * **Tier B** (when ``jsonschema`` is installed): full JSON Schema validation
-      for the constraints Tier A cannot express.
-
-    When ``jsonschema`` is not installed and the schema uses a constraint Tier A
-    cannot express (see :data:`_TIER_A_UNEXPRESSIBLE`), this fails closed with
-    an actionable error rather than silently accepting arguments that were
-    never actually checked against that constraint.
-
-    Returns None if the arguments are valid, otherwise an error string suitable
-    for surfacing to the model as a tool observation.
-    """
-    error = _subset_validate_tool_args(parameters_schema, arguments)
-    if error is not None:
-        return error
-    if _jsonschema_available():
-        return _jsonschema_validate_tool_args(parameters_schema, arguments)
-    _warn_subset_validator_once()
-    if _schema_needs_tier_b(parameters_schema):
-        return (
-            "Tool schema uses a constraint the built-in validator cannot check "
-            "(e.g. enum/minimum/maximum/pattern) and the optional 'jsonschema' "
-            "package is not installed; install it with "
-            "'pip install executionkit[jsonschema]' to validate this schema"
-        )
-    return None
-
-
-_TRUNCATION_MARKER = "\n[truncated]"
-
-
-def _truncate(text: str, max_chars: int) -> str:
-    """Truncate text to at most ``max_chars`` chars, appending a marker if trimmed.
-
-    When the limit is smaller than the truncation marker itself, return the
-    leading slice of the original text instead of a partial marker.
-    """
-    if len(text) <= max_chars:
-        return text
-    if max_chars <= len(_TRUNCATION_MARKER):
-        return text[:max_chars]
-    keep = max_chars - len(_TRUNCATION_MARKER)
-    return text[:keep] + _TRUNCATION_MARKER
+    """Validate tool-call *arguments* against the tool's JSON Schema."""
+    return validate_tool_arguments(
+        parameters_schema,
+        arguments,
+        jsonschema_available=_jsonschema_available,
+        warn_once=_warn_subset_validator_once,
+        logger_name=__name__,
+    )
 
 
 def _message_blocks(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -465,35 +258,6 @@ def _validate_react_loop_args(
         )
 
 
-def _build_tool_lookup(tools: Sequence[Tool]) -> dict[str, Tool]:
-    """Return a name -> :class:`Tool` registry, rejecting duplicate names.
-
-    Tool calls are resolved by name alone, so two tools sharing a name would
-    send *both* schemas to the model while only the last one registered could
-    ever execute.  The collision is ambiguous rather than recoverable, so it is
-    rejected before any provider call instead of silently shadowing a tool.
-
-    Args:
-        tools: Tool definitions supplied by the caller.
-
-    Returns:
-        A registry mapping each tool name to its :class:`Tool`.
-
-    Raises:
-        ValueError: If two or more tools share a name.
-    """
-    lookup: dict[str, Tool] = {}
-    duplicates: list[str] = []
-    for tool in tools:
-        if tool.name in lookup and tool.name not in duplicates:
-            duplicates.append(tool.name)
-        lookup[tool.name] = tool
-    if duplicates:
-        names = ", ".join(repr(name) for name in duplicates)
-        raise ValueError(f"react_loop() tool names must be unique, duplicated: {names}")
-    return lookup
-
-
 def _seed_messages(
     prompt: str | None, messages: Sequence[dict[str, Any]] | None
 ) -> list[dict[str, Any]]:
@@ -518,6 +282,26 @@ def _build_assistant_message(response: Any) -> dict[str, Any]:
     return assistant_tool_calls_message(response.content, response.tool_calls)
 
 
+async def _execute_tool_call(
+    *,
+    tc_name: str,
+    tc_arguments: dict[str, Any],
+    tool_lookup: dict[str, Tool],
+    tool_timeout: float | None,
+    max_observation_chars: int,
+) -> str:
+    """Execute a single tool call and return the (possibly truncated) result."""
+    return await execute_sandboxed_tool_call(
+        tc_name=tc_name,
+        tc_arguments=tc_arguments,
+        tool_lookup=tool_lookup,
+        tool_timeout=tool_timeout,
+        max_observation_chars=max_observation_chars,
+        validate_args=_validate_tool_args,
+        logger_name=__name__,
+    )
+
+
 async def _execute_tool_calls_round(
     tool_calls: Any,
     tool_lookup: dict[str, Tool],
@@ -531,137 +315,23 @@ async def _execute_tool_calls_round(
     approval_gate: ApprovalGate | None = None,
     redact_trace_args: bool = True,
 ) -> None:
-    """Execute one round's tool calls concurrently, appending observations.
-
-    Tool calls within a round are independent, so they run concurrently via
-    ``asyncio.gather``; results are then applied in the original request order
-    so the conversation and metadata stay deterministic. Mutates *metadata*
-    (tool_calls_made, truncated_observations) and *messages* in place — both are
-    owned by the caller (react_loop). ``_execute_tool_call`` never raises (it
-    returns error strings), so one failing tool cannot abort the round.
-
-    When *approval_gate* is supplied, each call is checked before its body runs;
-    a denial becomes a bounded observation instead of executing the tool. When
-    *trace* is supplied, ``tool_call_start``/``tool_call_end`` events are emitted
-    around each call. Both run inside the concurrent fan-out, so trace events may
-    interleave across calls; metadata is still applied in request order below.
-
-    When *redact_trace_args* is ``True`` (the default), argument *values* are
-    omitted from ``tool_call_start`` trace events; only the argument *keys* are
-    included.  Set to ``False`` to include raw argument values (useful in
-    controlled test environments, but risks leaking PII or secrets into traces).
-    """
-
-    async def _run_one(tc: Any) -> tuple[Any, str]:
-        # Build the trace payload for tool_call_start.
-        # When redaction is enabled (the safe default), emit only argument keys
-        # so traces remain useful for debugging without leaking argument values
-        # (which may contain PII, credentials, or other sensitive data).
-        if redact_trace_args:
-            trace_args: dict[str, Any] = dict.fromkeys(tc.arguments, "[redacted]")
-        else:
-            trace_args = dict(tc.arguments)
-        await emit_trace(
-            trace,
-            TraceEvent.create(
-                "tool_call_start",
-                {
-                    "tool_name": tc.name,
-                    "tool_call_id": tc.id,
-                    "arguments": trace_args,
-                },
-            ),
-        )
-        decision = (
-            await approval_gate.request(
-                ApprovalRequest.create(
-                    "tool_call",
-                    tc.name,
-                    {"tool_call_id": tc.id, "arguments": tc.arguments},
-                )
-            )
-            if approval_gate is not None
-            else None
-        )
-        if decision is not None and not decision.approved:
-            suffix = f": {decision.reason}" if decision.reason else ""
-            observation = f"Tool '{tc.name}' blocked by approval{suffix}"
-        else:
-            observation = await _execute_tool_call(
-                tc_name=tc.name,
-                tc_arguments=tc.arguments,
-                tool_lookup=tool_lookup,
-                tool_timeout=tool_timeout,
-                max_observation_chars=max_observation_chars,
-            )
-        await emit_trace(
-            trace,
-            TraceEvent.create(
-                "tool_call_end",
-                {
-                    "tool_name": tc.name,
-                    "tool_call_id": tc.id,
-                    "blocked": decision is not None and not decision.approved,
-                },
-            ),
-        )
-        return tc, observation
-
-    # Materialize once so the gather and the result loop iterate the same order.
-    all_calls = list(tool_calls)
-    # Bound the concurrent fan-out: everything past the per-round cap is never
-    # executed — it still receives a tool-role rejection observation below so
-    # the conversation stays well-formed (every tool_call_id must be answered),
-    # and the model can retry with fewer calls next round.
-    calls = all_calls[:max_tool_calls_per_round]
-    rejected_calls = all_calls[max_tool_calls_per_round:]
-    # gather_resilient (return_exceptions=True): an UNEXPECTED raise inside a single
-    # _run_one (e.g. an approval-gate or trace error) surfaces as a per-tool failure
-    # rather than cancelling every sibling tool in the round. _run_one already maps
-    # tool-execution errors to observation strings, so this only catches the
-    # unexpected. Order is preserved, so results[i] pairs with calls[i].
-    results = await gather_resilient([_run_one(tc) for tc in calls])
-
-    for tc, result in zip(calls, results, strict=True):
-        if isinstance(result, BaseException):
-            # Control-flow exceptions (CancelledError, KeyboardInterrupt,
-            # SystemExit) are BaseException but not Exception — they must
-            # propagate, never become a tool observation. gather_resilient
-            # returns a child CancelledError as a value (return_exceptions=True),
-            # so re-raise it here rather than stringifying it.
-            if not isinstance(result, Exception):
-                raise result
-            observation = f"Tool '{tc.name}' failed: {type(result).__name__}"
-        else:
-            _, observation = result
-        metadata["tool_calls_made"] = int(metadata["tool_calls_made"]) + 1
-        if observation.endswith("\n[truncated]"):
-            metadata["truncated_observations"] = (
-                int(metadata["truncated_observations"]) + 1
-            )
-        messages.append(
-            {
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": observation,
-            }
-        )
-
-    # Rejected surplus calls were never executed (no start/end trace events);
-    # each still gets a tool-role answer so the transcript stays well-formed.
-    for tc in rejected_calls:
-        metadata["rejected_tool_calls"] = int(metadata["rejected_tool_calls"]) + 1
-        messages.append(
-            {
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": (
-                    f"Tool call rejected: this round requested {len(all_calls)} "
-                    f"tool calls, exceeding the limit of "
-                    f"{max_tool_calls_per_round}. Retry with fewer calls."
-                ),
-            }
-        )
+    """Execute one round's tool calls concurrently, appending observations."""
+    policy = ToolSandboxPolicy(
+        tool_timeout=tool_timeout,
+        max_observation_chars=max_observation_chars,
+        max_tool_calls_per_round=max_tool_calls_per_round,
+        redact_trace_args=redact_trace_args,
+    )
+    await execute_tool_calls_round(
+        tool_calls,
+        tool_lookup,
+        policy,
+        metadata,
+        messages,
+        trace=trace,
+        approval_gate=approval_gate,
+        execute_call=_execute_tool_call,
+    )
 
 
 async def react_loop(
@@ -807,8 +477,6 @@ async def react_loop(
     tool_schemas = [tool.to_schema() for tool in tools]
     tool_lookup = _build_tool_lookup(tools)
     history = _seed_messages(prompt, messages)
-    # Memoizes summaries by dropped-window boundary so a stable window is
-    # summarized at most once even when trimming recurs across rounds.
     summary_cache: dict[int, str] = {}
 
     for round_num in range(1, max_rounds + 1):
@@ -841,7 +509,6 @@ async def react_loop(
         _note_truncation(response, metadata, "react_loop")
         metadata["rounds"] = round_num
 
-        # No tool calls means the LLM is done — return the content.
         if not response.has_tool_calls:
             metadata["termination_reason"] = TerminationReason.NATURAL
             history.append(assistant_message(response.content))
@@ -852,10 +519,8 @@ async def react_loop(
                 metadata=MappingProxyType({**metadata, "messages": tuple(history)}),
             )
 
-        # Append assistant message with tool calls to conversation
         history.append(_build_assistant_message(response))
 
-        # Execute each tool call and append results
         await _execute_tool_calls_round(
             response.tool_calls,
             tool_lookup,
@@ -888,52 +553,3 @@ async def react_loop(
         cost=tracker.to_usage(),
         metadata=dict(metadata),
     )
-
-
-async def _execute_tool_call(
-    *,
-    tc_name: str,
-    tc_arguments: dict[str, Any],
-    tool_lookup: dict[str, Tool],
-    tool_timeout: float | None,
-    max_observation_chars: int,
-) -> str:
-    """Execute a single tool call and return the (possibly truncated) result.
-
-    Handles unknown tools, timeouts, and exceptions gracefully by
-    returning an error description rather than propagating.
-
-    Args:
-        tc_name: Tool name requested by the LLM.
-        tc_arguments: Parsed arguments for the tool.
-        tool_lookup: Registry mapping tool names to :class:`Tool` instances.
-        tool_timeout: Per-call timeout override (``None`` uses tool default).
-        max_observation_chars: Truncation limit for the result string.
-
-    Returns:
-        The tool result string, possibly truncated or an error message.
-    """
-    tool = tool_lookup.get(tc_name)
-    if tool is None:
-        return f"Error: Unknown tool '{tc_name}'"
-
-    error = _validate_tool_args(tool.parameters, tc_arguments)
-    if error is not None:
-        return f"Tool '{tc_name}' argument error: {error}"
-
-    timeout = tool_timeout if tool_timeout is not None else tool.timeout
-    try:
-        raw_result = await asyncio.wait_for(
-            tool.execute(**tc_arguments),
-            timeout=timeout,
-        )
-        return _truncate(str(raw_result), max_observation_chars)
-    except TimeoutError:
-        return f"Tool execution timed out after {timeout}s"
-    except Exception as exc:
-        # exc_info=False: tracebacks can carry tool arguments, URLs, or
-        # credentials; the exception type in the message is sufficient signal.
-        logging.getLogger(__name__).debug(
-            "Tool '%s' raised %s", tc_name, type(exc).__name__, exc_info=False
-        )
-        return f"Tool '{tc_name}' failed: {type(exc).__name__}"

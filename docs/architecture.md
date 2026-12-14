@@ -56,6 +56,8 @@ Pattern modules:
 | File | Responsibility |
 |---|---|
 | `executionkit/patterns/__init__.py` | Pattern package exports. |
+| `executionkit/patterns/_tool_dispatch.py` | Tool registry checks, argument schema validation, call caps, and error formatting. |
+| `executionkit/patterns/_tool_sandbox.py` | Bounded tool execution policies, timeouts, truncation, and concurrent round runner. |
 | `executionkit/patterns/base.py` | Checked provider calls, budgets, retry integration, and checkpoints. |
 | `executionkit/patterns/consensus.py` | Concurrent sampling and exact normalized voting. |
 | `executionkit/patterns/refine_loop.py` | Generate, evaluate, and revise loop. |
