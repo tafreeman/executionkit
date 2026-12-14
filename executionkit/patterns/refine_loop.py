@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 import warnings
 from types import MappingProxyType
@@ -12,6 +11,7 @@ from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
 from executionkit.engine.convergence import ConvergenceDetector
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
+from executionkit.patterns._checkpoint import build_refine_checkpoint_state
 from executionkit.patterns.base import (
     add_usage_on_error,
     checked_complete,
@@ -315,12 +315,12 @@ async def refine_loop(
         await run_checkpoint(
             on_checkpoint,
             0,
-            {
-                "iteration": 0,
-                "current_text": best_text,
-                "current_score": best_score,
-                "cost": dataclasses.asdict(tracker.snapshot()),
-            },
+            build_refine_checkpoint_state(
+                iteration=0,
+                current_text=best_text,
+                current_score=best_score,
+                tracker=tracker,
+            ),
             context="refine_loop",
         )
     converged = convergence.should_stop(best_score)
@@ -368,12 +368,12 @@ async def refine_loop(
                 await run_checkpoint(
                     on_checkpoint,
                     iteration,
-                    {
-                        "iteration": iteration,
-                        "current_text": refined_text,
-                        "current_score": refined_score,
-                        "cost": dataclasses.asdict(tracker.snapshot()),
-                    },
+                    build_refine_checkpoint_state(
+                        iteration=iteration,
+                        current_text=refined_text,
+                        current_score=refined_score,
+                        tracker=tracker,
+                    ),
                     context="refine_loop",
                 )
 

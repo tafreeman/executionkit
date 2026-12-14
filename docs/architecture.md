@@ -58,6 +58,8 @@ Pattern modules:
 | File | Responsibility |
 |---|---|
 | `executionkit/patterns/__init__.py` | Pattern package exports. |
+| `executionkit/patterns/_accounting.py` | Budget checks, error cost attribution, truncation tracking, and trace accounting payloads. |
+| `executionkit/patterns/_checkpoint.py` | Checkpoint execution, state serialization, and workflow resume cursor helpers. |
 | `executionkit/patterns/_tool_dispatch.py` | Tool registry checks, argument schema validation, call caps, and error formatting. |
 | `executionkit/patterns/_tool_sandbox.py` | Bounded tool execution policies, timeouts, truncation, and concurrent round runner. |
 | `executionkit/patterns/base.py` | Checked provider calls, budgets, retry integration, and checkpoints. |

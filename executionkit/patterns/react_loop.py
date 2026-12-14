@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 from collections.abc import Callable
 from itertools import chain
@@ -17,6 +16,7 @@ from executionkit.engine.messages import (
     system_message,
     user_message,
 )
+from executionkit.patterns._checkpoint import build_react_checkpoint_state
 from executionkit.patterns._tool_dispatch import (
     _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
     _build_tool_lookup,
@@ -535,13 +535,13 @@ async def react_loop(
         )
 
         if on_checkpoint is not None:
-            checkpoint_state: dict[str, Any] = {
-                "round": round_num - 1,
-                "last_response": response.content,
-                "tool_calls_made": [tc.name for tc in response.tool_calls],
-                "cost": dataclasses.asdict(tracker.snapshot()),
-                "messages": list(history),
-            }
+            checkpoint_state = build_react_checkpoint_state(
+                round_index=round_num - 1,
+                last_response=response.content,
+                tool_calls=response.tool_calls,
+                tracker=tracker,
+                messages=history,
+            )
             await run_checkpoint(
                 on_checkpoint, round_num - 1, checkpoint_state, context="react_loop"
             )
