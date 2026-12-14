@@ -29,9 +29,12 @@ that harness.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from executionkit.observability import TRACE_SCHEMA_VERSION, TraceEvent
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 #: Schema tag carried in every portable summary, so a consumer can detect a
 #: shape change before parsing fields it does not recognise.
@@ -118,6 +121,81 @@ def _new_entry() -> dict[str, Any]:
         "requested_model": None,
         "started_at": None,
         "streaming": False,
+    }
+
+
+def _summarize_calls(records: Sequence[CallRecord]) -> dict[str, int]:
+    return {
+        "calls": len(records),
+        "succeeded": sum(1 for r in records if r.ok),
+        "failed": sum(1 for r in records if not r.ok),
+        "budget_exhausted": sum(1 for r in records if r.budget_exhausted),
+        "attempts": sum(r.attempts for r in records),
+        "retries": sum(r.retry_count for r in records),
+        "streaming_calls": sum(1 for r in records if r.streaming),
+        "tool_calls": sum(len(r.tool_call_names) for r in records),
+    }
+
+
+def _summarize_usage(records: Sequence[CallRecord]) -> dict[str, int | None]:
+    """Total the reported tokens; a count nobody reported stays ``None``."""
+    input_values = [r.input_tokens for r in records if r.input_tokens is not None]
+    output_values = [r.output_tokens for r in records if r.output_tokens is not None]
+    return {
+        "input_tokens": sum(input_values) if input_values else None,
+        "output_tokens": sum(output_values) if output_values else None,
+        "calls_with_input_tokens": len(input_values),
+        "calls_missing_input_tokens": len(records) - len(input_values),
+        "calls_with_output_tokens": len(output_values),
+        "calls_missing_output_tokens": len(records) - len(output_values),
+    }
+
+
+def _summarize_latency(records: Sequence[CallRecord]) -> dict[str, float] | None:
+    durations = [r.duration_ms for r in records if r.duration_ms is not None]
+    if not durations:
+        return None
+    return {
+        "count": len(durations),
+        "sum": sum(durations),
+        "mean": sum(durations) / len(durations),
+        "max": max(durations),
+    }
+
+
+def _summarize_models(records: Sequence[CallRecord]) -> dict[str, Any]:
+    requested = {r.requested_model for r in records if r.requested_model is not None}
+    served = {r.served_model for r in records if r.served_model is not None}
+    return {
+        "requested": sorted(requested),
+        "served": sorted(served),
+        "unattributed_calls": sum(
+            1 for r in records if r.requested_model is None and r.served_model is None
+        ),
+    }
+
+
+def _summarize_cost(
+    records: Sequence[CallRecord], input_rate: float, output_rate: float
+) -> dict[str, Any]:
+    """Price only calls that reported both counts; ``None`` if none did."""
+    covered = [
+        r for r in records if r.input_tokens is not None and r.output_tokens is not None
+    ]
+    covered_input = sum(r.input_tokens for r in covered if r.input_tokens is not None)
+    covered_output = sum(
+        r.output_tokens for r in covered if r.output_tokens is not None
+    )
+    return {
+        "input_rate": input_rate,
+        "output_rate": output_rate,
+        "covered_calls": len(covered),
+        "uncovered_calls": len(records) - len(covered),
+        "cost_usd": (
+            covered_input * input_rate + covered_output * output_rate
+            if covered
+            else None
+        ),
     }
 
 
@@ -272,79 +350,15 @@ class TraceCollector:
                 "input_rate and output_rate must be supplied together or not at all"
             )
         records = self._records
-        input_values = [r.input_tokens for r in records if r.input_tokens is not None]
-        output_values = [
-            r.output_tokens for r in records if r.output_tokens is not None
-        ]
-        durations = [r.duration_ms for r in records if r.duration_ms is not None]
-        requested = sorted(
-            model for model in {r.requested_model for r in records} if model is not None
-        )
-        served = sorted(
-            model for model in {r.served_model for r in records} if model is not None
-        )
-
         result: dict[str, Any] = {
             "schema": TELEMETRY_SUMMARY_SCHEMA,
             "trace_schema_version": TRACE_SCHEMA_VERSION,
-            "calls": len(records),
-            "succeeded": sum(1 for r in records if r.ok),
-            "failed": sum(1 for r in records if not r.ok),
-            "budget_exhausted": sum(1 for r in records if r.budget_exhausted),
-            "attempts": sum(r.attempts for r in records),
-            "retries": sum(r.retry_count for r in records),
-            "streaming_calls": sum(1 for r in records if r.streaming),
-            "tool_calls": sum(len(r.tool_call_names) for r in records),
-            "usage": {
-                "input_tokens": sum(input_values) if input_values else None,
-                "output_tokens": sum(output_values) if output_values else None,
-                "calls_with_input_tokens": len(input_values),
-                "calls_missing_input_tokens": len(records) - len(input_values),
-                "calls_with_output_tokens": len(output_values),
-                "calls_missing_output_tokens": len(records) - len(output_values),
-            },
-            "latency_ms": (
-                {
-                    "count": len(durations),
-                    "sum": sum(durations),
-                    "mean": sum(durations) / len(durations),
-                    "max": max(durations),
-                }
-                if durations
-                else None
-            ),
-            "models": {
-                "requested": requested,
-                "served": served,
-                "unattributed_calls": sum(
-                    1
-                    for r in records
-                    if r.requested_model is None and r.served_model is None
-                ),
-            },
+            **_summarize_calls(records),
+            "usage": _summarize_usage(records),
+            "latency_ms": _summarize_latency(records),
+            "models": _summarize_models(records),
             "unversioned_events_ignored": self._unversioned_events,
         }
         if input_rate is not None and output_rate is not None:
-            covered = [
-                r
-                for r in records
-                if r.input_tokens is not None and r.output_tokens is not None
-            ]
-            covered_input = sum(
-                r.input_tokens for r in covered if r.input_tokens is not None
-            )
-            covered_output = sum(
-                r.output_tokens for r in covered if r.output_tokens is not None
-            )
-            result["cost"] = {
-                "input_rate": input_rate,
-                "output_rate": output_rate,
-                "covered_calls": len(covered),
-                "uncovered_calls": len(records) - len(covered),
-                "cost_usd": (
-                    covered_input * input_rate + covered_output * output_rate
-                    if covered
-                    else None
-                ),
-            }
+            result["cost"] = _summarize_cost(records, input_rate, output_rate)
         return result
