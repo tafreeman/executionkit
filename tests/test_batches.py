@@ -1,4 +1,4 @@
-"""Tests for the Anthropic Message Batches fan-out (executionkit/batches.py).
+"""Tests for the Anthropic Message Batches fan-out (executionkit/batches/).
 
 All transport goes through ``AnthropicBatchClient._http_raw`` — the single
 seam these tests replace with an in-memory fake, so no test ever opens a
@@ -338,3 +338,31 @@ class TestResultEntryParsing:
             await consensus_batch(
                 client, "claude-x", "q", num_samples=1, poll_interval=0.0
             )
+
+
+class TestOptInSubpackageBoundary:
+    def test_not_in_root_all_but_in_batches_all(self) -> None:
+        import executionkit
+        import executionkit.batches
+
+        for name in ("AnthropicBatchClient", "consensus_batch", "map_batch"):
+            assert name not in executionkit.__all__
+            assert name in executionkit.batches.__all__
+
+    def test_root_getattr_resolves_with_deprecation_warning(self) -> None:
+        import executionkit
+
+        for expected, name in (
+            (AnthropicBatchClient, "AnthropicBatchClient"),
+            (consensus_batch, "consensus_batch"),
+            (map_batch, "map_batch"),
+        ):
+            with pytest.deprecated_call(match="executionkit.batches"):
+                resolved = getattr(executionkit, name)
+            assert resolved is expected
+
+    def test_root_getattr_unknown_raises_attribute_error(self) -> None:
+        import executionkit
+
+        with pytest.raises(AttributeError):
+            _ = executionkit.DoesNotExistBatchSymbol

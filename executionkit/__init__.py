@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
+import warnings
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from executionkit._mock import MockProvider
@@ -13,7 +15,6 @@ from executionkit.approval import (
     ApprovalRequest,
     ApprovalTimeoutError,
 )
-from executionkit.batches import AnthropicBatchClient, consensus_batch, map_batch
 from executionkit.claude_sdk import ClaudeAgentProvider
 from executionkit.compose import PatternStep, pipe
 from executionkit.cost import CostTracker, estimate_cost
@@ -82,7 +83,6 @@ __version__ = "0.4.0"
 
 __all__ = [
     "DEFAULT_RETRY",
-    "AnthropicBatchClient",
     "ApprovalDecision",
     "ApprovalDeniedError",
     "ApprovalGate",
@@ -141,13 +141,11 @@ __all__ = [
     "checked_complete",
     "checked_stream",
     "consensus",
-    "consensus_batch",
     "consensus_sync",
     "emit_trace",
     "estimate_cost",
     "extract_json",
     "live_provider_from_env",
-    "map_batch",
     "map_reduce",
     "map_reduce_sync",
     "pipe",
@@ -241,3 +239,22 @@ def map_reduce_sync(
 ) -> PatternResult[str]:
     """Synchronous wrapper for :func:`map_reduce`."""
     return _run_sync(map_reduce(provider, inputs, **kwargs))
+
+
+_DEPRECATED_BATCH_EXPORTS: frozenset[str] = frozenset(
+    {"AnthropicBatchClient", "consensus_batch", "map_batch"}
+)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily resolve deprecated top-level batch exports (PEP 562)."""
+    if name in _DEPRECATED_BATCH_EXPORTS:
+        warnings.warn(
+            f"Importing {name!r} from 'executionkit' is deprecated and will be "
+            f"removed in 0.5.0; import from 'executionkit.batches' instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        batches_mod = importlib.import_module("executionkit.batches")
+        return getattr(batches_mod, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

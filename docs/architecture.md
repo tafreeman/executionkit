@@ -18,8 +18,8 @@ flowchart TD
     Patterns --> Protocols
     Protocols --> HTTP["OpenAI-compatible HTTP provider"]
     HTTP --> Endpoint["Configured model endpoint"]
-    Public --> Batch["Anthropic batch integration"]
-    Public --> MCP["MCP stdio server"]
+    App --> Batch["Anthropic batch subpackage (executionkit.batches)"]
+    App --> MCP["MCP stdio subpackage (executionkit.mcp)"]
 ```
 
 Dependencies in this diagram point downward. The engine does not select
@@ -50,7 +50,6 @@ Top-level modules:
 | `executionkit/evals.py` | Deterministic eval cases, conversation scripts, and live-provider opt-in. |
 | `executionkit/observability.py` | Trace callbacks, payload schema, and optional OpenTelemetry spans. |
 | `executionkit/telemetry.py` | Per-call telemetry records and portable summaries built from trace events. |
-| `executionkit/batches.py` | Anthropic Message Batches client and batch helpers. |
 | `executionkit/claude_sdk.py` | Claude Agent SDK transport; authenticates with a Claude subscription rather than an API key. |
 
 Pattern modules:
@@ -92,6 +91,14 @@ MCP modules:
 | `executionkit/mcp/_demo_tools.py` | Fixed calculator and echo tools used by the server. |
 | `executionkit/mcp/server.py` | JSON-RPC framing and stdio server lifecycle. |
 | `executionkit/mcp/tools.py` | MCP tool definitions, argument checks, and pattern handlers. |
+
+Batch integration modules:
+
+| File | Responsibility |
+|---|---|
+| `executionkit/batches/__init__.py` | Opt-in Anthropic Message Batches subpackage exports. |
+| `executionkit/batches/client.py` | Native Message Batches stdlib HTTP client, polling, and JSONL result parsing. |
+| `executionkit/batches/fanout.py` | Offline `consensus_batch()` and `map_batch()` fan-out helpers. |
 
 ## Pattern call lifecycle
 

@@ -1,8 +1,9 @@
 # Anthropic Message Batches API
 
-`AnthropicBatchClient` and its two helpers call Anthropic's native Message Batches
-endpoint, so they do not go through the OpenAI-compatible `Provider` and do not
-need the Anthropic SDK.
+`executionkit.batches` is an opt-in subpackage whose `AnthropicBatchClient` and
+two fan-out helpers call Anthropic's native Message Batches endpoint. Import
+them from `executionkit.batches` rather than the root package; they do not go
+through the live OpenAI-compatible `Provider` and do not need the Anthropic SDK.
 
 ::: executionkit.batches.AnthropicBatchClient
 

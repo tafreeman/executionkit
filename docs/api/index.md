@@ -111,13 +111,15 @@ when a guide names it as an extension point.
 | `run_conversation_script` | Evaluate a script with one `Kit`. | [Evaluation](evaluation.md) |
 | `live_provider_from_env` | Build an opt-in live provider from environment variables. | [Evaluation](evaluation.md) |
 
-## Anthropic Message Batches
+## Opt-in subpackages
 
-| Name | Purpose | Reference |
-|---|---|---|
-| `AnthropicBatchClient` | Minimal native Message Batches HTTP client. | [Batch API](batches.md) |
-| `consensus_batch` | Run consensus samples as one batch job. | [Batch API](batches.md) |
-| `map_batch` | Submit several prompts and return ordered responses. | [Batch API](batches.md) |
+Offline Anthropic Message Batches and the stdio MCP server live in separate
+opt-in subpackages outside top-level `executionkit.__all__`:
+
+- `executionkit.batches` — offline native Message Batches client and fan-out
+  helpers; see [Batch API](batches.md).
+- `executionkit.mcp` — stdlib JSON-RPC MCP server over stdio; see
+  [MCP server](../integrations/mcp.md).
 
 ## Exceptions
 
