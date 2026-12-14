@@ -1,5 +1,5 @@
 # Python
-__pycache__/
+**/__pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
@@ -23,7 +23,7 @@ ENV/
 htmlcov/
 
 # Type checking
-.mypy_cache/
+**/.mypy_cache/
 
 # Linting
 .ruff_cache/
@@ -78,8 +78,10 @@ docs/analysis/
 # Internal C4 analysis (contains local paths, not for public repo)
 docs/c4/
 
-# Claude Code local settings (machine-specific permissions)
+# Claude Code local settings and state (team skills stay tracked in .claude/skills/)
 .claude/settings.local.json
+CLAUDE.local.md
 
-# Claude Code skill scaffolding (local-only, auto-generated)
-.claude/skills/
+# Local scratch & audit reports
+tempdatat.md
+AI-EVIDENCE-STANDARD-REPORT*.md

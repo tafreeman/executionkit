@@ -1,7 +1,7 @@
 PYTHON ?= python
 PIP ?= $(PYTHON) -m pip
 
-.PHONY: dev-setup lint format format-check type-check test coverage build clean docs-check docs-serve docs-build docs-deploy
+.PHONY: dev-setup lint format format-check type-check test coverage build clean archive check-hygiene docs-check docs-serve docs-build docs-deploy
 
 dev-setup:
 	$(PIP) install -e ".[dev,docs]" pip-audit
@@ -28,7 +28,15 @@ build:
 	$(PYTHON) -m build
 
 clean:
-	rm -rf build dist mkdocs-site .pytest_cache .mypy_cache .ruff_cache *.egg-info
+	rm -rf build dist site mkdocs-site coverage.xml .pytest_cache .ruff_cache *.egg-info
+	find . -path './.venv' -prune -o -path './.git' -prune -o -type d \( -name __pycache__ -o -name .mypy_cache \) -exec rm -rf {} +
+
+archive:
+	git archive --format=zip -o executionkit-clean.zip HEAD
+
+check-hygiene:
+	@! git ls-files | grep -E '^(site/|tempdatat\.md|_bmad/)' || (echo "Dirty artifact tracked!" && exit 1)
+	@$(PYTHON) -c "import pathlib,sys; bad=[str(p) for p in pathlib.Path('executionkit').rglob('*.py') if b'\r\n' in p.read_bytes()]; sys.exit(f'CRLF found: {bad}' if bad else 0)"
 
 docs-serve:
 	mkdocs serve
