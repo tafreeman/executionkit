@@ -44,8 +44,9 @@ print(result.cost)
 ```
 
 `consensus_batch()` submits `num_samples` identical prompts in one batch and votes on
-the answers with the same exact-text vote function as live `consensus()`, so the two
-give the same result for the same set of answers.
+the answers with the same vote function as live `consensus()`, which compares answers
+after it trims them and collapses runs of whitespace. The two give the same result for
+the same set of answers.
 
 ## Batch map
 

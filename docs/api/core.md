@@ -32,10 +32,12 @@ pages under [Patterns](../patterns/index.md).
 
 ## Synchronous wrappers
 
-Each wrapper accepts the same arguments as its async counterpart and runs it with
-`asyncio.run()`, which starts a new event loop. That is why a wrapper raises
-`RuntimeError` inside a running event loop, such as a Jupyter cell or an async web
-handler, where you `await` the async pattern instead.
+Each wrapper passes its arguments to its async counterpart and runs it with
+`asyncio.run()`, which starts a new event loop. `react_loop_sync()` requires
+`prompt`, so pass `None` when you continue a conversation with `messages`. Because
+of `asyncio.run()`, a wrapper raises `RuntimeError` inside a running event loop,
+such as a Jupyter cell or an async web handler, where you `await` the async pattern
+instead.
 
 ::: executionkit.consensus_sync
 
