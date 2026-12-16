@@ -13,6 +13,11 @@ from executionkit.cost import CostTracker
 from executionkit.engine.parallel import gather_strict, raise_pattern_error
 from executionkit.errors import ExecutionKitError, error_cost, with_cost
 from executionkit.observability import TraceCallback, TraceEvent, emit_trace
+from executionkit.patterns._checkpoint import (
+    deserialize_workflow_checkpoint,
+    restore_resume_cursor,
+    serialize_workflow_checkpoint,
+)
 from executionkit.types import PatternResult, TokenUsage
 
 WorkflowRun: TypeAlias = Callable[[dict[str, Any]], Awaitable[Any] | Any]
@@ -57,15 +62,11 @@ class WorkflowCheckpoint:
         Non-primitive output values (e.g. custom objects, bytes) will cause
         ``json.dumps`` to raise when applied to the returned dict.
         """
-        return {
-            "step_index": self.step_index,
-            "outputs": dict(self.outputs),
-            "cost": {
-                "input_tokens": self.cost.input_tokens,
-                "output_tokens": self.cost.output_tokens,
-                "llm_calls": self.cost.llm_calls,
-            },
-        }
+        return serialize_workflow_checkpoint(
+            step_index=self.step_index,
+            outputs=self.outputs,
+            cost=self.cost,
+        )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> WorkflowCheckpoint:
@@ -78,43 +79,8 @@ class WorkflowCheckpoint:
             wrong type.  The message names the exact missing or malformed field
             so that callers can produce actionable diagnostics.
         """
-        required_top: tuple[str, ...] = ("step_index", "outputs", "cost")
-        required_cost: tuple[str, ...] = ("input_tokens", "output_tokens", "llm_calls")
-
-        for key in required_top:
-            if key not in data:
-                raise ValueError(
-                    f"WorkflowCheckpoint.from_dict: missing required key {key!r}"
-                )
-
-        if not isinstance(data["cost"], dict):
-            raise ValueError(
-                "WorkflowCheckpoint.from_dict: 'cost' must be a dict, "
-                f"got {type(data['cost']).__name__!r}"
-            )
-        cost_data: dict[str, Any] = data["cost"]
-
-        for key in required_cost:
-            if key not in cost_data:
-                raise ValueError(
-                    f"WorkflowCheckpoint.from_dict: missing required key 'cost.{key}'"
-                )
-
-        if not isinstance(data["outputs"], dict):
-            raise ValueError(
-                "WorkflowCheckpoint.from_dict: 'outputs' must be a dict, "
-                f"got {type(data['outputs']).__name__!r}"
-            )
-
-        return cls(
-            step_index=int(data["step_index"]),
-            outputs=MappingProxyType(dict(data["outputs"])),
-            cost=TokenUsage(
-                input_tokens=int(cost_data["input_tokens"]),
-                output_tokens=int(cost_data["output_tokens"]),
-                llm_calls=int(cost_data["llm_calls"]),
-            ),
-        )
+        step_index, outputs, cost = deserialize_workflow_checkpoint(data)
+        return cls(step_index=step_index, outputs=outputs, cost=cost)
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,21 +216,11 @@ class Workflow:
         # ------------------------------------------------------------------
         # Restore state from checkpoint (if any)
         # ------------------------------------------------------------------
-        if resume_from is not None:
-            outputs: dict[str, Any] = dict(resume_from.outputs)
-            # A checkpoint's outputs genuinely mean "already executed" — this
-            # is the one case where dict membership is a valid completion
-            # signal, since resume_from only ever holds prior step results.
-            completed: set[str] = set(resume_from.outputs)
-            prior_cost = resume_from.cost
-        else:
-            outputs = dict(initial_context or {})
-            # Fresh run: nothing has executed yet, regardless of what
-            # initial_context seeded into `outputs`. Completion is tracked
-            # independently of `outputs` membership so a seed can never be
-            # mistaken for a completed step (the bug this fix closes).
-            completed = set()
-            prior_cost = TokenUsage()
+        outputs, completed, prior_cost = restore_resume_cursor(
+            initial_context,
+            resumed_outputs=resume_from.outputs if resume_from is not None else None,
+            resumed_cost=resume_from.cost if resume_from is not None else None,
+        )
 
         spent = CostTracker()
         spent.add_usage(prior_cost)

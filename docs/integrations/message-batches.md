@@ -4,16 +4,17 @@ ExecutionKit has its own client for Anthropic's Message Batches API, which runs 
 requests as one asynchronous job. Use it for offline fan-out work where you can wait
 for the batch to finish instead of getting an answer immediately.
 
-This integration is separate from `Provider`. `Provider` calls an OpenAI-compatible
-chat endpoint live, while `AnthropicBatchClient` calls Anthropic's native batch
-endpoints, so the two do not share configuration.
+This integration lives in the opt-in `executionkit.batches` subpackage, separate
+from `Provider` and the root `executionkit` surface. `Provider` calls an
+OpenAI-compatible chat endpoint live, while `AnthropicBatchClient` calls
+Anthropic's native batch endpoints, so the two do not share configuration.
 
 ## Create a client
 
 ```python
 import os
 
-from executionkit import AnthropicBatchClient
+from executionkit.batches import AnthropicBatchClient
 
 client = AnthropicBatchClient(os.environ["ANTHROPIC_API_KEY"])
 ```
@@ -25,7 +26,7 @@ The default base URL is `https://api.anthropic.com`. The client pins the
 ## Batch consensus
 
 ```python
-from executionkit import consensus_batch
+from executionkit.batches import consensus_batch
 
 result = await consensus_batch(
     client,
@@ -51,7 +52,7 @@ the same set of answers.
 ## Batch map
 
 ```python
-from executionkit import map_batch
+from executionkit.batches import map_batch
 
 result = await map_batch(
     client,

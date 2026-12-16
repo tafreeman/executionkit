@@ -308,10 +308,10 @@ the standard library's `urllib`.
   their own Python functions. Set `EXECUTIONKIT_BASE_URL` and
   `EXECUTIONKIT_MODEL` (and `EXECUTIONKIT_API_KEY` if needed) before starting
   it. See the [MCP guide](https://tafreeman.github.io/executionkit/integrations/mcp/).
-- **Anthropic Message Batches.** `AnthropicBatchClient`, `consensus_batch()`,
-  and `map_batch()` send many requests as one offline batch job through
-  Anthropic's own API. This needs an Anthropic API key and is separate from
-  `Provider`. See the
+- **Anthropic Message Batches (`executionkit.batches`).** `AnthropicBatchClient`,
+  `consensus_batch()`, and `map_batch()` send many requests as one offline batch
+  job through Anthropic's own API. This needs an Anthropic API key and is
+  separate from `Provider` and the root `executionkit` surface. See the
   [Message Batches guide](https://tafreeman.github.io/executionkit/integrations/message-batches/).
 - **Claude Agent SDK.** `ClaudeAgentProvider` (from the `claude` extra) reaches
   Claude through a Claude subscription sign-in instead of an API key. It also

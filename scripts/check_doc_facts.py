@@ -98,7 +98,7 @@ def pattern_modules() -> set[str]:
     modules = {
         path.stem
         for path in (REPO_ROOT / "executionkit" / "patterns").glob("*.py")
-        if path.stem not in {"__init__", "base"}
+        if path.stem != "base" and not path.stem.startswith("_")
     }
     modules.add("pipe")
     return modules

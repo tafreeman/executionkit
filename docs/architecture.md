@@ -18,8 +18,8 @@ flowchart TD
     Patterns --> Protocols
     Protocols --> HTTP["OpenAI-compatible HTTP provider"]
     HTTP --> Endpoint["Configured model endpoint"]
-    Public --> Batch["Anthropic batch integration"]
-    Public --> MCP["MCP stdio server"]
+    App --> Batch["Anthropic batch subpackage (executionkit.batches)"]
+    App --> MCP["MCP stdio subpackage (executionkit.mcp)"]
 ```
 
 Dependencies in this diagram point downward. The engine does not select
@@ -34,7 +34,9 @@ Top-level modules:
 |---|---|
 | `executionkit/__init__.py` | Public exports, version, and synchronous wrappers. |
 | `executionkit/_constants.py` | Shared internal defaults and limits. |
+| `executionkit/_http_transport.py` | HTTP request preparation, stdlib/httpx transport, credential redaction, and status mapping. |
 | `executionkit/_mock.py` | Scripted provider used by tests and examples. |
+| `executionkit/_sse_stream.py` | Server-Sent Events framing and incremental stream delta decoding. |
 | `executionkit/types.py` | Result, usage, tool, callback, and enum types. |
 | `executionkit/errors.py` | Exception hierarchy. |
 | `executionkit/provider.py` | Provider protocols, responses, and OpenAI-compatible HTTP transport. |
@@ -48,7 +50,6 @@ Top-level modules:
 | `executionkit/evals.py` | Deterministic eval cases, conversation scripts, and live-provider opt-in. |
 | `executionkit/observability.py` | Trace callbacks, payload schema, and optional OpenTelemetry spans. |
 | `executionkit/telemetry.py` | Per-call telemetry records and portable summaries built from trace events. |
-| `executionkit/batches.py` | Anthropic Message Batches client and batch helpers. |
 | `executionkit/claude_sdk.py` | Claude Agent SDK transport; authenticates with a Claude subscription rather than an API key. |
 
 Pattern modules:
@@ -56,6 +57,10 @@ Pattern modules:
 | File | Responsibility |
 |---|---|
 | `executionkit/patterns/__init__.py` | Pattern package exports. |
+| `executionkit/patterns/_accounting.py` | Budget checks, error cost attribution, truncation tracking, and trace accounting payloads. |
+| `executionkit/patterns/_checkpoint.py` | Checkpoint execution, state serialization, and workflow resume cursor helpers. |
+| `executionkit/patterns/_tool_dispatch.py` | Tool registry checks, argument schema validation, call caps, and error formatting. |
+| `executionkit/patterns/_tool_sandbox.py` | Bounded tool execution policies, timeouts, truncation, and concurrent round runner. |
 | `executionkit/patterns/base.py` | Checked provider calls, budgets, retry integration, and checkpoints. |
 | `executionkit/patterns/consensus.py` | Concurrent sampling and exact normalized voting. |
 | `executionkit/patterns/refine_loop.py` | Generate, evaluate, and revise loop. |
@@ -86,6 +91,14 @@ MCP modules:
 | `executionkit/mcp/_demo_tools.py` | Fixed calculator and echo tools used by the server. |
 | `executionkit/mcp/server.py` | JSON-RPC framing and stdio server lifecycle. |
 | `executionkit/mcp/tools.py` | MCP tool definitions, argument checks, and pattern handlers. |
+
+Batch integration modules:
+
+| File | Responsibility |
+|---|---|
+| `executionkit/batches/__init__.py` | Opt-in Anthropic Message Batches subpackage exports. |
+| `executionkit/batches/client.py` | Native Message Batches stdlib HTTP client, polling, and JSONL result parsing. |
+| `executionkit/batches/fanout.py` | Offline `consensus_batch()` and `map_batch()` fan-out helpers. |
 
 ## Pattern call lifecycle
 
