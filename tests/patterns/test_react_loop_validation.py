@@ -359,3 +359,71 @@ async def test_validation_errors_become_observations_not_exceptions() -> None:
     assert isinstance(result, PatternResult)
     assert result.value == "done"
     assert result.metadata["tool_calls_made"] == 1
+
+
+# ---------------------------------------------------------------------------
+# EK-01 — list-valued JSON Schema ``type`` (nullable parameters)
+# ---------------------------------------------------------------------------
+
+
+def _nullable_schema(*types: str) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {"value": {"type": list(types)}},
+        "required": [],
+    }
+
+
+def test_subset_validator_nullable_string() -> None:
+    schema = _nullable_schema("string", "null")
+    assert _subset_validate_tool_args(schema, {"value": "x"}) is None
+    assert _subset_validate_tool_args(schema, {"value": None}) is None
+    assert _subset_validate_tool_args(schema, {"value": 5}) is not None
+
+
+def test_subset_validator_nullable_integer_rejects_bool() -> None:
+    schema = _nullable_schema("integer", "null")
+    assert _subset_validate_tool_args(schema, {"value": 3}) is None
+    assert _subset_validate_tool_args(schema, {"value": None}) is None
+    assert _subset_validate_tool_args(schema, {"value": True}) is not None
+
+
+def test_subset_validator_list_type_unknown_only_is_skipped() -> None:
+    schema = _nullable_schema("frobnicate")
+    assert _subset_validate_tool_args(schema, {"value": 5}) is None
+
+
+def test_subset_validator_null_alone_requires_none() -> None:
+    schema = _nullable_schema("null")
+    assert _subset_validate_tool_args(schema, {"value": None}) is None
+    assert _subset_validate_tool_args(schema, {"value": "x"}) is not None
+
+
+async def test_react_loop_runs_tool_with_nullable_parameter() -> None:
+    seen: list[Any] = []
+
+    async def _execute(value: str | None = None) -> str:
+        seen.append(value)
+        return "ran"
+
+    tool = Tool(
+        name="lookup",
+        description="Lookup",
+        parameters=_nullable_schema("string", "null"),
+        execute=_execute,
+    )
+    call = LLMResponse(
+        content="",
+        finish_reason="tool_calls",
+        tool_calls=(ToolCall(id="tc1", name="lookup", arguments={"value": None}),),
+        usage=MappingProxyType({"prompt_tokens": 5, "completion_tokens": 5}),
+    )
+    final = LLMResponse(
+        content="done",
+        finish_reason="stop",
+        tool_calls=(),
+        usage=MappingProxyType({"prompt_tokens": 5, "completion_tokens": 5}),
+    )
+    result = await react_loop(MockProvider(responses=[call, final]), "go", tools=[tool])
+    assert result.value == "done"
+    assert seen == [None]
