@@ -8,6 +8,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `extract_json` (and so `structured`) gave up at the first unclosed `[` or `{`
+  (`Step [1 of 2: {"a": 1}` raised `ValueError`), and returned a leading
+  citation such as `[1]` instead of the object after it
+  (`See [1]: {"answer": 2}`). It now skips an unclosed opener, and a list of bare
+  scalars yields to a later object.
 - `react_loop` tools with a nullable parameter (list-valued JSON Schema `type`,
   such as `["string", "null"]`) no longer fail every call with a `TypeError`.
 - A pattern that failed after billed LLM calls could report zero cost, so

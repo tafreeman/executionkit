@@ -689,6 +689,43 @@ class TestExtractJson:
         result = extract_json(text)
         assert result == {"a": 1}
 
+    def test_unclosed_opener_does_not_hide_later_object(self) -> None:
+        # EK-02: "Step [1 of 2: ..." opens a bracket that never closes. The
+        # object after it is still balanced and must be found.
+        assert extract_json('Step [1 of 2: {"a": 1}') == {"a": 1}
+
+    def test_unclosed_opener_before_valid_array(self) -> None:
+        assert extract_json("Step [1 of 2: [3, 4]") == [3, 4]
+
+    def test_leading_citation_does_not_beat_later_object(self) -> None:
+        text = 'See [1] for details: {"answer": 2}'
+        assert extract_json(text) == {"answer": 2}
+
+    def test_scalar_list_alone_is_still_returned(self) -> None:
+        # With no object after it, the bracketed list is the best answer.
+        assert extract_json("See [1] for details.") == [1]
+        assert extract_json("Scores: [1, 2, 3]") == [1, 2, 3]
+
+    def test_top_level_list_response_is_returned(self) -> None:
+        assert extract_json("[1, 2, 3]") == [1, 2, 3]
+
+    def test_first_container_list_still_wins(self) -> None:
+        # Only a list of bare scalars yields to a later object.
+        text = '[{"a": 1}] then {"b": 2}'
+        assert extract_json(text) == [{"a": 1}]
+
+    def test_fence_takes_precedence_over_leading_citation(self) -> None:
+        text = 'See [1]. Step [2 of 3:\n```json\n{"a": 1}\n```\n{"b": 2}'
+        assert extract_json(text) == {"a": 1}
+
+    def test_many_unclosed_openers_scan_is_linear(self) -> None:
+        import time
+
+        text = "[" * 50_000 + ' {"a": 1}'
+        start = time.perf_counter()
+        assert extract_json(text) == {"a": 1}
+        assert time.perf_counter() - start < 2.0
+
 
 # ---------------------------------------------------------------------------
 # _truncate (react_loop utility)

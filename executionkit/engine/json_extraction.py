@@ -23,8 +23,10 @@ def extract_json(text: str) -> dict[str, Any] | list[Any]:
        fence whose body looks like JSON. Located with ``str.find`` so an
        unterminated fence in untrusted input degrades to a linear scan instead
        of the polynomial backtracking a ``.*?`` regex would incur under DOTALL.
-    3. Balanced-brace extraction -- find first ``{`` or ``[``, track nesting
-       depth respecting string boundaries, find matching closer.
+    3. Balanced-brace extraction -- find each ``{`` or ``[``, track nesting
+       depth respecting string boundaries, find matching closer. An unclosed
+       opener is skipped, and a bare scalar list such as a ``[1]`` citation
+       yields to a later object.
 
     Args:
         text: Raw LLM response text that may contain JSON.
@@ -178,16 +180,72 @@ def _parse_balanced_candidate(candidate: str) -> dict[str, Any] | list[Any]:
     raise ValueError("Found balanced braces but content is not valid JSON")
 
 
+def _scan_block(text: str, start: int) -> tuple[int, list[tuple[int, int]]]:
+    """Scan from the opener at *start*, tracking strings and nesting depth.
+
+    Returns ``(block_end, spans)``. *block_end* is the index of the closer that
+    balances the opener at *start*, or ``-1`` if it never closes. *spans* holds
+    every ``(open, close)`` pair completed on the way, so that when the opener
+    at *start* is unclosed the caller can still use the blocks nested after it
+    without scanning them a second time.
+    """
+    stack: list[int] = []
+    spans: list[tuple[int, int]] = []
+    in_string = False
+    escape_next = False
+    for i in range(start, len(text)):
+        in_string, escape_next, depth_delta = _next_char_state(
+            text[i], in_string, escape_next
+        )
+        if depth_delta == 1:
+            stack.append(i)
+        elif depth_delta == -1 and stack:
+            spans.append((stack.pop(), i))
+            if not stack:
+                return i, spans
+    return -1, spans
+
+
+def _outermost_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Return the spans not nested inside another span, in text order."""
+    outer: list[tuple[int, int]] = []
+    last_end = -1
+    for span in sorted(spans):
+        if span[0] > last_end:
+            outer.append(span)
+            last_end = span[1]
+    return outer
+
+
+def _is_scalar_list(value: dict[str, Any] | list[Any]) -> bool:
+    """True for a list holding no dict or list, such as a ``[1]`` citation."""
+    return isinstance(value, list) and not any(
+        isinstance(item, (dict, list)) for item in value
+    )
+
+
 def _extract_balanced(text: str) -> dict[str, Any] | list[Any]:
     """Extract the first balanced ``{...}``/``[...]`` block that parses as JSON.
 
-    Scans *text* once.  For each opener it tracks string boundaries (including
-    escaped quotes) and nesting depth -- both ``{}`` and ``[]`` contribute to
-    depth -- to locate the matching closer, then tries to parse that block.  If
-    a block is balanced but not valid JSON (e.g. a ``{key: value}`` format hint
-    written before the real payload), the scan resumes from the next opener
-    *after* that block.  Blocks never overlap, so the whole pass stays linear in
-    ``len(text)`` -- it never re-scans and cannot degrade to quadratic time.
+    For each opener the scan tracks string boundaries (including escaped
+    quotes) and nesting depth -- both ``{}`` and ``[]`` contribute to depth --
+    to locate the matching closer, then tries to parse that block.  If a block
+    is balanced but not valid JSON (e.g. a ``{key: value}`` format hint written
+    before the real payload), the scan resumes from the next opener *after* that
+    block.
+
+    An opener that never closes (``Step [1 of 2: {...}``) does not end the
+    search: the blocks that completed after it, found by the same pass, are
+    tried in order.  Prose after the unclosed opener is read with the string
+    state that opener implies, so an unpaired ``"`` after it can hide a block.
+
+    A list of bare scalars (a ``[1]`` citation) is only a fallback: a later
+    object wins, and the list is returned when no object follows.  A list that
+    contains a dict or list is returned immediately, as before.
+
+    Blocks never overlap and the pass after an unclosed opener resolves every
+    later opener, so the whole scan is O(``len(text)``); it never re-scans a
+    suffix per opener.
 
     Args:
         text: Raw text containing embedded JSON.
@@ -199,6 +257,7 @@ def _extract_balanced(text: str) -> dict[str, Any] | list[Any]:
         ValueError: If no opener is found, or no balanced block is valid JSON.
     """
     found_opener = False
+    fallback: list[Any] | None = None
     pos = 0
     length = len(text)
 
@@ -208,28 +267,27 @@ def _extract_balanced(text: str) -> dict[str, Any] | list[Any]:
             break
         found_opener = True
 
-        depth = 0
-        in_string = False
-        escape_next = False
-        block_end = -1
-        for i in range(start, length):
-            in_string, escape_next, depth_delta = _next_char_state(
-                text[i], in_string, escape_next
-            )
-            depth += depth_delta
-            if depth_delta == -1 and depth == 0:
-                block_end = i
-                break
-
+        block_end, spans = _scan_block(text, start)
         if block_end == -1:
-            # This opener never closes; nothing after it can be balanced either.
-            break
+            # Unclosed opener: every later opener was resolved by this pass.
+            blocks = _outermost_spans(spans)
+            pos = length
+        else:
+            blocks = [(start, block_end)]
+            pos = block_end + 1
 
-        try:
-            return _parse_balanced_candidate(text[start : block_end + 1])
-        except ValueError:
-            pos = block_end + 1  # skip this block; look for the next opener
+        for block_start, block_stop in blocks:
+            try:
+                value = _parse_balanced_candidate(text[block_start : block_stop + 1])
+            except ValueError:
+                continue
+            if not _is_scalar_list(value):
+                return value
+            if fallback is None and isinstance(value, list):
+                fallback = value
 
+    if fallback is not None:
+        return fallback
     if not found_opener:
         raise ValueError("No JSON object or array found in text")
     raise ValueError("No valid JSON could be extracted from the text")
