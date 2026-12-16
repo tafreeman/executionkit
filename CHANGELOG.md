@@ -8,6 +8,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `react_loop` tools with a nullable parameter (list-valued JSON Schema `type`,
+  such as `["string", "null"]`) no longer fail every call with a `TypeError`.
 - A pattern that failed after billed LLM calls could report zero cost, so
   `Kit.usage` undercounted. `ProviderError`, `RateLimitError`, `PermanentError`,
   `ConsensusFailedError` and other `ExecutionKitError`s raised from a pattern or
