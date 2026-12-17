@@ -136,6 +136,58 @@ class TestHttpErrorMapping:
         assert isinstance(error, ProviderError)
         assert "HTTP 500" in str(error)
 
+    def test_error_body_preview_redacts_secrets(self) -> None:
+        error = _map_http_error(500, "bad key sk-secret12345678", 1.0)
+        assert "sk-secret12345678" not in str(error)
+        assert "[REDACTED]" in str(error)
+
+    def test_rate_limit_body_preview_redacts_secrets(self) -> None:
+        error = _map_http_error(429, "token=supersecret99", 2.0)
+        assert "supersecret99" not in str(error)
+        assert "[REDACTED]" in str(error)
+
+    def test_uppercase_http_scheme_accepted(self) -> None:
+        client = AnthropicBatchClient("k", base_url="HTTPS://api.anthropic.com")
+        assert client.base_url == "HTTPS://api.anthropic.com"
+
+    @pytest.mark.parametrize("base_url", ["http", "https"])
+    def test_incomplete_http_scheme_rejected(self, base_url: str) -> None:
+        with pytest.raises(ValueError, match="scheme"):
+            AnthropicBatchClient("k", base_url=base_url)
+
+    @pytest.mark.parametrize("results_url", ["http", "https"])
+    async def test_incomplete_results_scheme_rejected(self, results_url: str) -> None:
+        client = AnthropicBatchClient("k")
+        with pytest.raises(ProviderError, match="unexpected scheme"):
+            await client.fetch_results(results_url)
+
+    def test_http_raw_parses_http_date_retry_after(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import email.utils
+        import io
+        import urllib.error
+        import urllib.request
+        from datetime import UTC, datetime, timedelta
+
+        future = datetime.now(tz=UTC) + timedelta(seconds=30)
+        http_date = email.utils.format_datetime(future, usegmt=True)
+
+        def _raise_429(req: Any, timeout: float = 0.0) -> Any:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                429,
+                "Too Many Requests",
+                {"retry-after": http_date},  # type: ignore[arg-type]
+                io.BytesIO(b"slow down"),
+            )
+
+        monkeypatch.setattr(urllib.request, "urlopen", _raise_429)
+        client = AnthropicBatchClient("test-key")
+        with pytest.raises(RateLimitError) as info:
+            client._http_raw("GET", _RESULTS_URL, None)
+        assert 20.0 <= info.value.retry_after <= 35.0
+
 
 class TestConsensusBatch:
     async def test_majority_happy_path(self) -> None:
