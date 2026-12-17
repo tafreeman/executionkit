@@ -726,6 +726,24 @@ class TestExtractJson:
         assert extract_json(text) == {"a": 1}
         assert time.perf_counter() - start < 2.0
 
+    def test_many_scalar_lists_without_object_is_linear(self) -> None:
+        import time
+
+        # Each completed ``[1]`` is kept only as a fallback, so the scan goes on;
+        # a suffix search for ``{`` per list would make this quadratic.
+        text = "See " + "[1] " * 300_000
+        start = time.perf_counter()
+        assert extract_json(text) == [1]
+        assert time.perf_counter() - start < 2.0
+
+    def test_many_scalar_lists_then_object_is_linear(self) -> None:
+        import time
+
+        text = "See " + "[1] " * 300_000 + '{"a": 1}'
+        start = time.perf_counter()
+        assert extract_json(text) == {"a": 1}
+        assert time.perf_counter() - start < 2.0
+
 
 # ---------------------------------------------------------------------------
 # _truncate (react_loop utility)

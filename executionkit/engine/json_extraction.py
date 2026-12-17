@@ -98,24 +98,33 @@ def _fenced_candidates(text: str) -> list[str]:
     return candidates
 
 
-def _next_opener(text: str, start: int = 0) -> int:
-    """Return the index of the first ``{`` or ``[`` at or after *start*.
+class _OpenerCursor:
+    """Forward-only search for the next ``{`` or ``[``.
 
-    Args:
-        text: Raw text to search.
-        start: Index to begin searching from.
-
-    Returns:
-        Index of the next opener character, or ``-1`` if none remains.
+    Each opener kind caches its next position and is searched again only once
+    the cursor has passed it, and never again after a search finds none.  So
+    the total ``str.find`` work over a scan is O(``len(text)``) even when the
+    caller asks for the next opener many times, rather than re-scanning the
+    remaining suffix on every call.
     """
-    obj_start = text.find("{", start)
-    arr_start = text.find("[", start)
 
-    if obj_start == -1:
-        return arr_start
-    if arr_start == -1:
-        return obj_start
-    return min(obj_start, arr_start)
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._next = {"{": -2, "[": -2}  # -2: not searched yet, -1: exhausted
+
+    def next_opener(self, start: int) -> int:
+        """Return the first opener at or after *start*, or ``-1`` if none.
+
+        *start* must not decrease between calls.
+        """
+        best = -1
+        for char, cached in self._next.items():
+            if cached == -2 or (0 <= cached < start):
+                cached = self._text.find(char, start)
+                self._next[char] = cached
+            if cached != -1 and (best == -1 or cached < best):
+                best = cached
+        return best
 
 
 def _next_char_state(
@@ -244,8 +253,8 @@ def _extract_balanced(text: str) -> dict[str, Any] | list[Any]:
     contains a dict or list is returned immediately, as before.
 
     Blocks never overlap and the pass after an unclosed opener resolves every
-    later opener, so the whole scan is O(``len(text)``); it never re-scans a
-    suffix per opener.
+    later opener, and openers are located with a forward-only cursor, so the
+    whole scan is O(``len(text)``); it never re-scans a suffix per opener.
 
     Args:
         text: Raw text containing embedded JSON.
@@ -260,9 +269,10 @@ def _extract_balanced(text: str) -> dict[str, Any] | list[Any]:
     fallback: list[Any] | None = None
     pos = 0
     length = len(text)
+    openers = _OpenerCursor(text)
 
     while pos < length:
-        start = _next_opener(text, pos)
+        start = openers.next_opener(pos)
         if start == -1:
             break
         found_opener = True
