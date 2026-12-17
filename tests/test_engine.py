@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from executionkit.engine import json_extraction
 from executionkit.engine.convergence import ConvergenceDetector
 from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.parallel import gather_resilient, gather_strict
@@ -726,23 +727,49 @@ class TestExtractJson:
         assert extract_json(text) == {"a": 1}
         assert time.perf_counter() - start < 2.0
 
-    def test_many_scalar_lists_without_object_is_linear(self) -> None:
-        import time
+    @staticmethod
+    def _count_opener_scan(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        """Count the characters ``_OpenerCursor`` reads through ``str.find``.
 
+        The cursor searches each opener kind forward only and never re-reads
+        text it has passed, so one scan reads at most ``2 * len(text)``
+        characters, one pass per opener kind. A suffix search per candidate
+        reads about ``len(text) ** 2 / 2``. Counting replaces a wall-clock
+        bound, which failed under CI's coverage tracing.
+        """
+        scanned = [0]
+
+        class _CountingText(str):
+            def find(self, sub: str, start: int = 0) -> int:  # type: ignore[override]
+                index = str.find(self, sub, start)
+                scanned[0] += (len(self) if index == -1 else index + 1) - start
+                return index
+
+        original_init = json_extraction._OpenerCursor.__init__
+
+        def counting_init(cursor: Any, text: str) -> None:
+            original_init(cursor, _CountingText(text))
+
+        monkeypatch.setattr(json_extraction._OpenerCursor, "__init__", counting_init)
+        return scanned
+
+    def test_many_scalar_lists_without_object_is_linear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # Each completed ``[1]`` is kept only as a fallback, so the scan goes on;
         # a suffix search for ``{`` per list would make this quadratic.
-        text = "See " + "[1] " * 300_000
-        start = time.perf_counter()
+        scanned = self._count_opener_scan(monkeypatch)
+        text = "See " + "[1] " * 20_000
         assert extract_json(text) == [1]
-        assert time.perf_counter() - start < 2.0
+        assert 0 < scanned[0] <= 2 * len(text)
 
-    def test_many_scalar_lists_then_object_is_linear(self) -> None:
-        import time
-
-        text = "See " + "[1] " * 300_000 + '{"a": 1}'
-        start = time.perf_counter()
+    def test_many_scalar_lists_then_object_is_linear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scanned = self._count_opener_scan(monkeypatch)
+        text = "See " + "[1] " * 20_000 + '{"a": 1}'
         assert extract_json(text) == {"a": 1}
-        assert time.perf_counter() - start < 2.0
+        assert 0 < scanned[0] <= 2 * len(text)
 
 
 # ---------------------------------------------------------------------------
