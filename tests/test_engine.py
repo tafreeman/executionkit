@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from executionkit.engine import json_extraction
 from executionkit.engine.convergence import ConvergenceDetector
 from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.parallel import gather_resilient, gather_strict
@@ -688,6 +689,87 @@ class TestExtractJson:
         text = 'Use the format {key: value}. Here is the data: {"a": 1}'
         result = extract_json(text)
         assert result == {"a": 1}
+
+    def test_unclosed_opener_does_not_hide_later_object(self) -> None:
+        # EK-02: "Step [1 of 2: ..." opens a bracket that never closes. The
+        # object after it is still balanced and must be found.
+        assert extract_json('Step [1 of 2: {"a": 1}') == {"a": 1}
+
+    def test_unclosed_opener_before_valid_array(self) -> None:
+        assert extract_json("Step [1 of 2: [3, 4]") == [3, 4]
+
+    def test_leading_citation_does_not_beat_later_object(self) -> None:
+        text = 'See [1] for details: {"answer": 2}'
+        assert extract_json(text) == {"answer": 2}
+
+    def test_scalar_list_alone_is_still_returned(self) -> None:
+        # With no object after it, the bracketed list is the best answer.
+        assert extract_json("See [1] for details.") == [1]
+        assert extract_json("Scores: [1, 2, 3]") == [1, 2, 3]
+
+    def test_top_level_list_response_is_returned(self) -> None:
+        assert extract_json("[1, 2, 3]") == [1, 2, 3]
+
+    def test_first_container_list_still_wins(self) -> None:
+        # Only a list of bare scalars yields to a later object.
+        text = '[{"a": 1}] then {"b": 2}'
+        assert extract_json(text) == [{"a": 1}]
+
+    def test_fence_takes_precedence_over_leading_citation(self) -> None:
+        text = 'See [1]. Step [2 of 3:\n```json\n{"a": 1}\n```\n{"b": 2}'
+        assert extract_json(text) == {"a": 1}
+
+    def test_many_unclosed_openers_scan_is_linear(self) -> None:
+        import time
+
+        text = "[" * 50_000 + ' {"a": 1}'
+        start = time.perf_counter()
+        assert extract_json(text) == {"a": 1}
+        assert time.perf_counter() - start < 2.0
+
+    @staticmethod
+    def _count_opener_scan(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        """Count the characters ``_OpenerCursor`` reads through ``str.find``.
+
+        The cursor searches each opener kind forward only and never re-reads
+        text it has passed, so one scan reads at most ``2 * len(text)``
+        characters, one pass per opener kind. A suffix search per candidate
+        reads about ``len(text) ** 2 / 2``. Counting replaces a wall-clock
+        bound, which failed under CI's coverage tracing.
+        """
+        scanned = [0]
+
+        class _CountingText(str):
+            def find(self, sub: str, start: int = 0) -> int:  # type: ignore[override]
+                index = str.find(self, sub, start)
+                scanned[0] += (len(self) if index == -1 else index + 1) - start
+                return index
+
+        original_init = json_extraction._OpenerCursor.__init__
+
+        def counting_init(cursor: Any, text: str) -> None:
+            original_init(cursor, _CountingText(text))
+
+        monkeypatch.setattr(json_extraction._OpenerCursor, "__init__", counting_init)
+        return scanned
+
+    def test_many_scalar_lists_without_object_is_linear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Each completed ``[1]`` is kept only as a fallback, so the scan goes on;
+        # a suffix search for ``{`` per list would make this quadratic.
+        scanned = self._count_opener_scan(monkeypatch)
+        text = "See " + "[1] " * 20_000
+        assert extract_json(text) == [1]
+        assert 0 < scanned[0] <= 2 * len(text)
+
+    def test_many_scalar_lists_then_object_is_linear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scanned = self._count_opener_scan(monkeypatch)
+        text = "See " + "[1] " * 20_000 + '{"a": 1}'
+        assert extract_json(text) == {"a": 1}
+        assert 0 < scanned[0] <= 2 * len(text)
 
 
 # ---------------------------------------------------------------------------

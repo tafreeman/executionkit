@@ -30,6 +30,20 @@ class TestStructuredPattern:
         assert result.metadata["repair_attempts"] == 0
         assert result.metadata["validated"] is True
 
+    async def test_structured_extracts_object_after_leading_citation(self) -> None:
+        # EK-02: a leading "[1]" citation used to be returned instead of the
+        # object, and an unclosed "[" used to force a retry.
+        provider = MockProvider(responses=['See [1] for details: {"answer": 2}'])
+        result = await structured(provider, "Return an answer", max_retries=0)
+        assert result.value == {"answer": 2}
+        assert result.metadata["parse_attempts"] == 1
+
+    async def test_structured_extracts_object_after_unclosed_bracket(self) -> None:
+        provider = MockProvider(responses=['Step [1 of 2: {"a": 1}'])
+        result = await structured(provider, "Return an answer", max_retries=0)
+        assert result.value == {"a": 1}
+        assert result.metadata["parse_attempts"] == 1
+
     async def test_structured_repairs_invalid_json(self) -> None:
 
         provider = MockProvider(responses=["not json", '{"answer": 42}'])
