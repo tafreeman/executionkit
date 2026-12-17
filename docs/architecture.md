@@ -155,8 +155,11 @@ transport does not discover model capabilities.
 ## Tool execution boundary
 
 `react_loop()` treats model-requested tool calls as untrusted input. It rejects
-duplicate tool names at start and validates arguments, using full JSON Schema
-when `jsonschema` is installed. It then asks the configured `ApprovalGate`,
+duplicate tool names at start. For each call it asks the configured
+`ApprovalGate` first, so the approver sees the arguments before they are
+checked. An approved call (or any call when no gate is set) is then checked
+against the registered tools and validated, using full JSON Schema when
+`jsonschema` is installed. A denied call is never validated or run. The loop
 applies a timeout, runs calls from one round concurrently, and truncates each
 observation before adding it to the history. These checks do not replace
 authorization inside a tool. See [ReAct tool loop](patterns/react-loop.md) and
