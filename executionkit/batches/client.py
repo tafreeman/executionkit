@@ -10,6 +10,11 @@ import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from executionkit._http_transport import (
+    _parse_retry_after,
+    _redact_sensitive,
+    validate_base_url_scheme,
+)
 from executionkit.errors import LLMError, ProviderError, RateLimitError
 from executionkit.types import TokenUsage
 
@@ -44,12 +49,13 @@ def _map_http_error(status: int, body_preview: str, retry_after: float) -> LLMEr
     429 becomes a retryable :class:`RateLimitError`; everything else surfaces
     as :class:`ProviderError` with a truncated body preview for diagnosis.
     """
+    redacted = _redact_sensitive(body_preview)
     if status == 429:
         return RateLimitError(
-            f"Batches API rate-limited (HTTP 429): {body_preview}",
+            f"Batches API rate-limited (HTTP 429): {redacted}",
             retry_after=retry_after,
         )
-    return ProviderError(f"Batches API request failed (HTTP {status}): {body_preview}")
+    return ProviderError(f"Batches API request failed (HTTP {status}): {redacted}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,8 +88,7 @@ class AnthropicBatchClient:
     ) -> None:
         if not api_key:
             raise ValueError("api_key must be a non-empty string")
-        if not base_url.startswith(("https://", "http://")):
-            raise ValueError(f"base_url must be http(s), got {base_url!r}")
+        validate_base_url_scheme(base_url)
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -108,10 +113,12 @@ class AnthropicBatchClient:
 
     async def fetch_results(self, results_url: str) -> list[dict[str, Any]]:
         """Fetch and parse the JSONL results file of an ended batch."""
-        if not results_url.startswith(("https://", "http://")):
+        try:
+            validate_base_url_scheme(results_url)
+        except ValueError as exc:
             raise ProviderError(
                 f"batch results_url has unexpected scheme: {results_url!r}"
-            )
+            ) from exc
         raw = await asyncio.to_thread(self._http_raw, "GET", results_url, None)
         entries: list[dict[str, Any]] = []
         for line_number, line in enumerate(raw.decode("utf-8").splitlines(), start=1):
@@ -166,10 +173,7 @@ class AnthropicBatchClient:
             retry_after_header = (
                 exc.headers.get("retry-after", "1") if exc.headers else "1"
             )
-            try:
-                retry_after = float(retry_after_header)
-            except ValueError:
-                retry_after = 1.0
+            retry_after = _parse_retry_after(retry_after_header)
             raise _map_http_error(exc.code, body_preview, retry_after) from exc
         except urllib.error.URLError as exc:
             raise ProviderError(f"Batches API transport failure: {exc.reason}") from exc

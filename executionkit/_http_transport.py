@@ -32,8 +32,9 @@ def validate_base_url_scheme(base_url: str) -> None:
     Localhost and private-range IPs are intentionally NOT blocked — local LLM
     servers (Ollama, LM Studio, vLLM) are a primary use case.
     """
-    scheme = base_url.split("://", maxsplit=1)[0].lower()
-    if scheme not in {"http", "https"}:
+    scheme, delimiter, _ = base_url.partition("://")
+    scheme = scheme.lower()
+    if not delimiter or scheme not in {"http", "https"}:
         raise ValueError(
             f"base_url scheme must be 'http' or 'https', got '{scheme}://'. "
             "Use an http:// or https:// URL (e.g. http://localhost:11434/v1)."

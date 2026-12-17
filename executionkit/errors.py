@@ -45,8 +45,12 @@ def error_cost(exc: BaseException) -> TokenUsage:
 
 
 def set_error_cost(exc: BaseException, cost: TokenUsage) -> None:
-    """Set ``cost`` on *exc*, which may be an ``ExceptionGroup``."""
-    vars(exc)["cost"] = cost
+    """Set ``cost`` on *exc*, which may be an ``ExceptionGroup`` or slotted."""
+    try:
+        exc.cost = cost  # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        if hasattr(exc, "__dict__"):
+            vars(exc)["cost"] = cost
 
 
 def _copy_slots(source: BaseException, target: BaseException) -> None:
@@ -66,7 +70,8 @@ def with_cost(exc: _ErrorT, cost: TokenUsage) -> _ErrorT:
     ``__init__`` is not called, so a subclass with required arguments survives.
     """
     new_exc = type(exc).__new__(type(exc), *exc.args)
-    vars(new_exc).update(vars(exc))
+    if hasattr(exc, "__dict__") and hasattr(new_exc, "__dict__"):
+        vars(new_exc).update(vars(exc))
     _copy_slots(exc, new_exc)
     set_error_cost(new_exc, cost)
     return new_exc.with_traceback(exc.__traceback__)
