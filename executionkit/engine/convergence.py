@@ -12,7 +12,7 @@ class ConvergenceDetector:
 
     Convergence is declared when either:
     - ``score_threshold`` is set and the current score meets or exceeds it, or
-    - The score delta has been below ``delta_threshold`` for ``patience``
+    - The score delta has been at or below ``delta_threshold`` for ``patience``
       consecutive iterations.
 
     Attributes:

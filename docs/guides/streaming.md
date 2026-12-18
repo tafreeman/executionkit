@@ -37,6 +37,12 @@ async for chunk in result.text_stream:
 The method accepts `tools` so its signature matches `Kit.react()`, but it discards
 them: the model never sees them and no tool runs.
 
+## Streams are never retried
+
+Streaming ignores `RetryConfig`. A partial stream cannot be replayed, so a failed
+stream raises its error to you instead of retrying. The `Kit` rate limiter still
+paces the call. See [Execution controls](execution-controls.md).
+
 ## Cost is final after consumption
 
 `StreamingPatternResult.cost` is a live view of recorded usage, and providers
