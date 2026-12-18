@@ -279,6 +279,7 @@ class Kit:
                 f"{type(provider).__name__} does not implement stream()."
             )
             raise TypeError(msg)
+        await self._acquire_rate_limit()
         local = CostTracker()
         result = await checked_stream(
             provider,

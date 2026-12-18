@@ -626,3 +626,35 @@ async def test_kit_rate_limiter_acquire_runs_before_pattern() -> None:
     # acquire() still ran for the dispatch that ultimately raised.
     assert bucket.acquire_calls == 1
     assert kit.usage.llm_calls == 1
+
+
+async def test_kit_rate_limiter_paces_streaming_calls() -> None:
+    """Each streaming pattern call acquires exactly one rate-limit token."""
+    bucket = _SpyBucket(rate=_FAST_RATE, capacity=_BURST_CAPACITY)
+    kit = Kit(MockProvider(responses=["a", "b"]), rate_limiter=bucket)
+
+    consensus = await kit.stream_consensus("p1")
+    assert bucket.acquire_calls == 1
+    async for _ in consensus.text_stream:
+        pass
+
+    react = await kit.stream_react_loop("p2")
+    assert bucket.acquire_calls == 2
+    async for _ in react.text_stream:
+        pass
+
+
+async def test_kit_rate_limiter_not_acquired_for_non_streaming_provider() -> None:
+    """The StreamingProvider check fails before a token is spent."""
+
+    class _Blocking:
+        async def complete(self, messages: Any, **kwargs: Any) -> LLMResponse:
+            return LLMResponse(content="")
+
+    bucket = _SpyBucket(rate=_FAST_RATE, capacity=_BURST_CAPACITY)
+    kit = Kit(_Blocking(), rate_limiter=bucket)  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="StreamingProvider"):
+        await kit.stream_consensus("p")
+
+    assert bucket.acquire_calls == 0
