@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from executionkit.engine.rate_bucket import TokenBucket
 
-from executionkit.provider import ProviderError, RateLimitError
+from executionkit.errors import ProviderError, RateLimitError
 
 T = TypeVar("T")
 

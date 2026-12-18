@@ -12,7 +12,7 @@ from executionkit.engine.messages import user_message
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.errors import PatternError
 from executionkit.patterns.base import add_usage_on_error, checked_complete
-from executionkit.provider import LLMProvider  # noqa: TC001
+from executionkit.protocols import LLMProvider  # noqa: TC001
 from executionkit.types import PatternResult, TokenUsage
 
 if TYPE_CHECKING:
