@@ -118,6 +118,14 @@ cooldown period before the next acquisition.
 Do not attach the same bucket at both levels unless you intentionally want both
 limits to apply.
 
+### Streaming is paced but never retried
+
+`Kit.stream_consensus()` and `Kit.stream_react_loop()` acquire a token from the
+`Kit` rate limiter like any other method. They take no `retry` argument and ignore
+`RetryConfig`, including its `rate_limit_strategy`, because a partial stream cannot
+be replayed. A stream that fails is not retried, so wrap the call in your own retry
+if you need one.
+
 ## Cumulative usage
 
 `Kit` accumulates the cost of every call made through its methods:

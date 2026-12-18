@@ -141,6 +141,9 @@ enforcing.
 The `LLMProvider` protocol requires a single async `complete()` method.
 `ToolCallingProvider` extends it with an explicit tool-support marker, and
 `StreamingProvider` adds a `stream()` method that returns an async iterator.
+Streaming bypasses `with_retry()`: a partial stream cannot be replayed, so
+`RetryConfig` does not apply to it, while budget checks, tracing and the `Kit`
+rate limiter still do.
 
 The concrete `Provider`:
 

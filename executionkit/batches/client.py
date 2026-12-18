@@ -128,7 +128,14 @@ class AnthropicBatchClient:
         return self._decode_json_object(raw, context="get_batch")
 
     async def fetch_results(self, results_url: str) -> list[dict[str, Any]]:
-        """Fetch and parse the JSONL results file of an ended batch."""
+        """Fetch and parse the JSONL results file of an ended batch.
+
+        Raises :class:`~executionkit.errors.ProviderError`, without sending a
+        request, when *results_url* has a different scheme, host or port than
+        ``base_url``: the API key must not go to another origin. A gateway that
+        serves results from a second host must expose them on the ``base_url``
+        origin.
+        """
         try:
             validate_base_url_scheme(results_url)
         except ValueError as exc:
