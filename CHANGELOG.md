@@ -8,6 +8,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `AnthropicBatchClient.fetch_results` sent the `x-api-key` header to whatever
+  host a batch's `results_url` named. It now raises `ProviderError` when the
+  URL's scheme, host or port differs from `base_url`, and sends no request.
 - `react_loop` tool arguments declared `integer` in the JSON Schema now accept an
   integral float such as `3.0` (valid under JSON Schema draft 6+); `3.5` and
   booleans are still rejected.

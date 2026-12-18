@@ -113,6 +113,42 @@ class TestClientValidation:
         with pytest.raises(ProviderError, match="scheme"):
             await client.fetch_results("file:///etc/passwd")
 
+    async def test_fetch_results_same_host_sends_request(self) -> None:
+        transport = FakeTransport([_succeeded_line("a", "x")])
+        client = _client(transport)
+        entries = await client.fetch_results(_RESULTS_URL)
+        assert [e["custom_id"] for e in entries] == ["a"]
+        assert transport.calls == [("GET", _RESULTS_URL)]
+
+    @pytest.mark.parametrize(
+        "results_url",
+        [
+            "https://other.example/r.jsonl",
+            "http://api.anthropic.com/r.jsonl",
+            "https://api.anthropic.com:8443/r.jsonl",
+        ],
+    )
+    async def test_fetch_results_other_origin_raises_without_request(
+        self, results_url: str
+    ) -> None:
+        transport = FakeTransport([])
+        client = _client(transport)
+        with pytest.raises(ProviderError, match="does not match base_url host"):
+            await client.fetch_results(results_url)
+        assert transport.calls == []
+
+    async def test_fetch_results_default_port_is_equivalent(self) -> None:
+        urls: list[str] = []
+        client = AnthropicBatchClient("test-key")
+
+        def _record(method: str, url: str, body: bytes | None) -> bytes:
+            urls.append(url)
+            return b""
+
+        client._http_raw = _record  # type: ignore[method-assign]
+        await client.fetch_results("https://API.anthropic.com:443/x.jsonl")
+        assert urls == ["https://API.anthropic.com:443/x.jsonl"]
+
     async def test_malformed_results_line_raises(self) -> None:
         transport = FakeTransport([])
         client = _client(transport)
