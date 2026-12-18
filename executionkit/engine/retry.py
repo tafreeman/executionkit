@@ -35,6 +35,11 @@ class RetryConfig:
             attempt and drains the bucket on ``RateLimitError`` so the provider's
             ``retry_after`` cooldown is honoured. ``None`` (default) preserves the
             original behaviour exactly.
+        max_retry_after: Cap in seconds on a server-supplied ``retry_after``,
+            applied to both the retry sleep and the ``rate_limit_strategy``
+            drain. A hostile or buggy ``Retry-After`` header cannot stall a
+            call longer than this. It is deliberately separate from
+            ``max_delay``, which only bounds the exponential backoff.
     """
 
     max_retries: int = 3
@@ -43,6 +48,7 @@ class RetryConfig:
     exponential_base: float = 2.0
     retryable: tuple[type[Exception], ...] = (RateLimitError, ProviderError)
     rate_limit_strategy: TokenBucket | None = None
+    max_retry_after: float = 300.0
 
     def __post_init__(self) -> None:
         """Reject a negative retry budget at construction.
@@ -55,6 +61,10 @@ class RetryConfig:
         """
         if self.max_retries < 0:
             raise ValueError(f"max_retries must be >= 0, got {self.max_retries}")
+        if self.max_retry_after < 0:
+            raise ValueError(
+                f"max_retry_after must be >= 0, got {self.max_retry_after}"
+            )
 
     def should_retry(self, exc: Exception) -> bool:
         """Check whether the given exception is retryable."""
@@ -147,10 +157,13 @@ async def with_retry(
                 isinstance(exc, RateLimitError)
                 and config.rate_limit_strategy is not None
             ):
-                config.rate_limit_strategy.drain(exc.retry_after)
+                config.rate_limit_strategy.drain(
+                    min(exc.retry_after, config.max_retry_after)
+                )
             delay = config.get_delay(attempt)
             if isinstance(exc, RateLimitError):
-                delay = max(delay, exc.retry_after or 0.0)
+                capped = min(exc.retry_after or 0.0, config.max_retry_after)
+                delay = max(delay, capped)
             await asyncio.sleep(delay)
 
     raise RuntimeError("unreachable")  # pragma: no cover

@@ -11,6 +11,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - `AnthropicBatchClient.fetch_results` sent the `x-api-key` header to whatever
   host a batch's `results_url` named. It now raises `ProviderError` when the
   URL's scheme, host or port differs from `base_url`, and sends no request.
+- A server-supplied `Retry-After` was honoured without limit, so
+  `RateLimitError(retry_after=1e9)` made `with_retry` sleep for 1e9 seconds and
+  drain the rate bucket for as long. `RetryConfig` has a new
+  `max_retry_after` field (default 300 seconds) that caps both.
 - `react_loop` tool arguments declared `integer` in the JSON Schema now accept an
   integral float such as `3.0` (valid under JSON Schema draft 6+); `3.5` and
   booleans are still rejected.
