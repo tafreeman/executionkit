@@ -1,12 +1,18 @@
 name: Publish to PyPI
 
+# Publishes only when a GitHub release is published, as agentic-evalkit does.
+# A pushed tag alone no longer uploads anything. The publish job runs in the
+# `pypi` environment, so configure that environment's protection rules on
+# GitHub (a required reviewer, and deployments limited to `v*` tags); the
+# PyPI trusted publisher names this workflow file and that environment.
 on:
-  push:
-    tags:
-      - "v*"
-  # Allow manual re-trigger after fixing PyPI trusted-publisher config without re-tagging.
-  # When dispatching from the Actions UI, pick the existing tag ref (e.g. refs/tags/v0.1.0).
-  workflow_dispatch:
+  release:
+    types: [published]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a real upload part-way through.
+  cancel-in-progress: false
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"

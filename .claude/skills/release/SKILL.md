@@ -25,40 +25,42 @@ Do not publish from a dirty tree or while required CI checks are failing.
 8. Build the wheel and source distribution with `python -m build`.
 9. Inspect the archive contents and confirm both report version `x.y.z`.
 
-## 2. Commit and tag
+## 2. Commit, then create the GitHub release
 
-Commit only the intended release changes:
+Commit only the intended release changes and merge them through a pull request:
 
 ```text
 chore(release): x.y.z
 ```
 
-Create the annotated release tag:
+Once the release commit is on `main`, create the GitHub release, which also
+creates the tag:
 
 ```bash
-git tag -a vx.y.z -m "ExecutionKit x.y.z"
+gh release create vx.y.z --target main --title "executionkit x.y.z" --notes-file <notes.md>
 ```
 
-Push the release commit and that exact tag after review.
+Use the matching changelog section for the notes, and include behavior
+changes and migration steps directly.
 
 ## 3. Automated publication
 
-Pushing `v*` starts `.github/workflows/publish.yml`. The workflow:
+Publishing the GitHub release starts `.github/workflows/publish.yml`. Pushing
+a tag on its own does not. The workflow:
 
 1. re-runs release verification;
 2. builds the distributions and an SBOM;
-3. publishes through PyPI trusted publishing.
+3. waits for approval on the `pypi` environment, then publishes through PyPI
+   trusted publishing.
 
 Do not add a PyPI API token. If publication fails, fix the workflow or trusted
-publisher configuration and manually dispatch the existing tag ref. Do not
+publisher configuration and re-run the failed jobs of that workflow run. Do not
 move or recreate a published tag.
 
 Documentation is deployed by `.github/workflows/docs.yml` after successful CI
 on `main`; do not push directly to `gh-pages`.
 
-## 4. Create the GitHub release
+## 4. Confirm the release
 
-After PyPI publication succeeds, create a GitHub release for `vx.y.z` using the
-matching changelog section. Include behavior changes and migration steps
-directly. Confirm the GitHub release, PyPI files, and documentation all point
-to the same commit and version.
+After PyPI publication succeeds, confirm the GitHub release, PyPI files, and
+documentation all point to the same commit and version.
