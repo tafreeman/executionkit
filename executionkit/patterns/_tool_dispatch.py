@@ -76,13 +76,17 @@ def _matches_json_type(value: Any, type_name: str) -> bool:
     return isinstance(value, _JSON_SCHEMA_TYPE_MAP[type_name])
 
 
-def _check_arg_type(key: str, value: Any, prop_schema: dict[str, Any]) -> str | None:
+def _check_arg_type(key: str, value: Any, prop_schema: Any) -> str | None:
     """Return an error string if *value* does not match the JSON Schema type for
     *key*, else None.  Returns None immediately when no mapped type is declared.
 
     ``type`` may be a string or a list of strings (e.g. ``["string", "null"]``);
     a list matches when any listed type matches.  Unknown names are skipped.
+    A non-mapping subschema (a bare boolean) or a ``type`` that is neither a
+    string nor a list is skipped; the Tier B / fail-closed path owns those.
     """
+    if not isinstance(prop_schema, Mapping):
+        return None
     declared: Any = prop_schema.get("type")
     if isinstance(declared, list):
         known = [
@@ -96,7 +100,9 @@ def _check_arg_type(key: str, value: Any, prop_schema: dict[str, Any]) -> str | 
             f"Argument '{key}' expected type {' or '.join(repr(t) for t in known)}, "
             f"got {type(value).__name__}"
         )
-    expected_type: str | None = declared
+    if not isinstance(declared, str):
+        return None
+    expected_type: str = declared
     if not expected_type or expected_type not in _JSON_SCHEMA_TYPE_MAP:
         return None
     if expected_type in ("integer", "number") and isinstance(value, bool):

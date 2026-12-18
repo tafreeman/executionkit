@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from executionkit._mock import MockProvider
+from executionkit.patterns._tool_dispatch import validate_tool_arguments
 from executionkit.patterns.react_loop import (
     _schema_needs_tier_b,
     _subset_validate_tool_args,
@@ -427,3 +428,27 @@ async def test_react_loop_runs_tool_with_nullable_parameter() -> None:
     result = await react_loop(MockProvider(responses=[call, final]), "go", tools=[tool])
     assert result.value == "done"
     assert seen == [None]
+
+
+# ---------------------------------------------------------------------------
+# Malformed / boolean property subschemas must not crash Tier A
+# ---------------------------------------------------------------------------
+
+
+def test_validate_true_property_subschema_accepts_anything() -> None:
+    schema = {"type": "object", "properties": {"x": True}}
+    assert validate_tool_arguments(schema, {"x": 1}) is None
+
+
+def test_validate_false_property_subschema_fails_closed_without_jsonschema() -> None:
+    schema = {"type": "object", "properties": {"x": False}}
+    error = validate_tool_arguments(
+        schema, {"x": 1}, jsonschema_available=lambda: False
+    )
+    assert error is not None
+    assert "jsonschema" in error
+
+
+def test_subset_validator_skips_non_string_non_list_type() -> None:
+    schema = {"type": "object", "properties": {"x": {"type": {"a": 1}}}}
+    assert _subset_validate_tool_args(schema, {"x": 1}) is None
