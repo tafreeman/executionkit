@@ -202,20 +202,8 @@ class Workflow:
             From a failing step, with ``cost`` covering the completed and failed
             steps. An ``ExceptionGroup`` from mixed failures carries it too.
         """
-        if initial_context is not None:
-            step_names = {step.name for step in self.steps}
-            colliding = sorted(set(initial_context) & step_names)
-            if colliding:
-                raise ValueError(
-                    "initial_context key(s) collide with workflow step name(s): "
-                    f"{colliding}. A colliding key would be silently returned as "
-                    "that step's output without the step ever running — rename "
-                    "the initial_context key(s) or the step(s)."
-                )
+        self._check_initial_context(initial_context)
 
-        # ------------------------------------------------------------------
-        # Restore state from checkpoint (if any)
-        # ------------------------------------------------------------------
         outputs, completed, prior_cost = restore_resume_cursor(
             initial_context,
             resumed_outputs=resume_from.outputs if resume_from is not None else None,
@@ -239,28 +227,9 @@ class Workflow:
                     cost=spent.to_usage(),
                 )
 
-            try:
-                try:
-                    results = await gather_strict(
-                        [
-                            self._run_counted_step(
-                                step,
-                                outputs,
-                                spent,
-                                trace=trace,
-                                approval_gate=approval_gate,
-                            )
-                            for step in ready
-                        ]
-                    )
-                except ExceptionGroup as eg:
-                    # Several ready steps failed in the same wave: raise the
-                    # documented error (BudgetExhaustedError first) rather than
-                    # the raw group.
-                    raise_pattern_error(eg)
-                    raise
-            except (ExecutionKitError, ExceptionGroup) as exc:
-                raise with_cost(exc, spent.to_usage()) from exc.__cause__
+            results = await self._run_wave(
+                ready, outputs, spent, trace=trace, approval_gate=approval_gate
+            )
             for step, output in zip(ready, results, strict=True):
                 outputs[step.name] = (
                     output.value if isinstance(output, PatternResult) else output
@@ -268,16 +237,75 @@ class Workflow:
                 pending.pop(step.name)
 
             completed_count += len(ready)
-
-            if checkpoint_fn is not None:
-                maybe_checkpoint = checkpoint_fn(
-                    WorkflowCheckpoint(
-                        step_index=completed_count,
-                        outputs=MappingProxyType(dict(outputs)),
-                        cost=spent.to_usage(),
-                    )
-                )
-                if inspect.isawaitable(maybe_checkpoint):
-                    await maybe_checkpoint
+            await self._emit_checkpoint(checkpoint_fn, completed_count, outputs, spent)
 
         return WorkflowResult(outputs=MappingProxyType(outputs), cost=spent.to_usage())
+
+    def _check_initial_context(self, initial_context: Mapping[str, Any] | None) -> None:
+        """Reject an ``initial_context`` key that collides with a step name."""
+        if initial_context is None:
+            return
+        step_names = {step.name for step in self.steps}
+        colliding = sorted(set(initial_context) & step_names)
+        if colliding:
+            raise ValueError(
+                "initial_context key(s) collide with workflow step name(s): "
+                f"{colliding}. A colliding key would be silently returned as "
+                "that step's output without the step ever running — rename "
+                "the initial_context key(s) or the step(s)."
+            )
+
+    async def _run_wave(
+        self,
+        ready: Sequence[Step],
+        outputs: dict[str, Any],
+        spent: CostTracker,
+        *,
+        trace: TraceCallback | None,
+        approval_gate: ApprovalGate | None,
+    ) -> list[Any]:
+        """Run one wave of ready steps concurrently and return their outputs.
+
+        A failure is re-raised with the cost of every completed and failed step
+        attached; several failures in one wave become the documented error
+        (``BudgetExhaustedError`` first) rather than the raw group.
+        """
+        try:
+            try:
+                return await gather_strict(
+                    [
+                        self._run_counted_step(
+                            step,
+                            outputs,
+                            spent,
+                            trace=trace,
+                            approval_gate=approval_gate,
+                        )
+                        for step in ready
+                    ]
+                )
+            except ExceptionGroup as eg:
+                raise_pattern_error(eg)
+                raise
+        except (ExecutionKitError, ExceptionGroup) as exc:
+            raise with_cost(exc, spent.to_usage()) from exc.__cause__
+
+    @staticmethod
+    async def _emit_checkpoint(
+        checkpoint_fn: CheckpointFn | None,
+        completed_count: int,
+        outputs: Mapping[str, Any],
+        spent: CostTracker,
+    ) -> None:
+        """Hand the caller a checkpoint of the state after a finished wave."""
+        if checkpoint_fn is None:
+            return
+        maybe_checkpoint = checkpoint_fn(
+            WorkflowCheckpoint(
+                step_index=completed_count,
+                outputs=MappingProxyType(dict(outputs)),
+                cost=spent.to_usage(),
+            )
+        )
+        if inspect.isawaitable(maybe_checkpoint):
+            await maybe_checkpoint

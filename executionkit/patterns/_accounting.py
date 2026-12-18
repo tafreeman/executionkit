@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from executionkit._redaction import _redact_sensitive
 from executionkit.errors import (
     BudgetExhaustedError,
     ExecutionKitError,
@@ -16,12 +17,12 @@ from executionkit.errors import (
     set_error_cost,
 )
 from executionkit.observability import TRACE_SCHEMA_VERSION
-from executionkit.provider import LLMResponse, _redact_sensitive
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from executionkit.cost import CostTracker
+    from executionkit.protocols import LLMResponse
     from executionkit.types import TokenUsage
 
 BUDGET_EXHAUSTED_SENTINEL: int = -1

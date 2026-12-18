@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 from executionkit.types import TokenUsage
 
 if TYPE_CHECKING:
-    from executionkit.provider import LLMResponse
+    from executionkit.protocols import LLMResponse
 
 
 def estimate_cost(

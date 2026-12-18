@@ -16,7 +16,7 @@ from executionkit.types import PatternResult, TokenUsage, VotingStrategy
 
 if TYPE_CHECKING:
     from executionkit.observability import TraceCallback
-    from executionkit.provider import LLMProvider
+    from executionkit.protocols import LLMProvider
 
 
 _DEFAULT_TEMPERATURE: float = 0.9

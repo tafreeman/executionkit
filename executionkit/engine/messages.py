@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from executionkit.provider import ToolCall
+    from executionkit.protocols import ToolCall
 
 
 def system_message(content: str) -> dict[str, Any]:
