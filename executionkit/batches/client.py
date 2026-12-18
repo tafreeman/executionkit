@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlsplit
 
 from executionkit._http_transport import (
     _parse_retry_after,
@@ -70,6 +71,21 @@ class _BatchEntry:
     failure_type: str
 
 
+_DEFAULT_PORTS: Final[dict[str, int]] = {"http": 80, "https": 443}
+_INVALID_PORT: Final = -1
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    """Return ``(scheme, host, port)`` for *url*, normalised for comparison."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = _INVALID_PORT
+    return scheme, (parts.hostname or "").lower(), port or _DEFAULT_PORTS.get(scheme)
+
+
 class AnthropicBatchClient:
     """Minimal stdlib client for the Anthropic Message Batches API.
 
@@ -119,6 +135,15 @@ class AnthropicBatchClient:
             raise ProviderError(
                 f"batch results_url has unexpected scheme: {results_url!r}"
             ) from exc
+        results_origin = _origin(results_url)
+        base_origin = _origin(self.base_url)
+        if results_origin != base_origin:
+            # _http_raw attaches x-api-key to every request, so a results_url on
+            # another origin must never be fetched with it.
+            raise ProviderError(
+                f"batch results_url host {results_origin[1]!r} does not match "
+                f"base_url host {base_origin[1]!r}; refusing to send the API key"
+            )
         raw = await asyncio.to_thread(self._http_raw, "GET", results_url, None)
         entries: list[dict[str, Any]] = []
         for line_number, line in enumerate(raw.decode("utf-8").splitlines(), start=1):

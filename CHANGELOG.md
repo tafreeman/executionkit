@@ -8,6 +8,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `AnthropicBatchClient.fetch_results` sent the `x-api-key` header to whatever
+  host a batch's `results_url` named. It now raises `ProviderError` when the
+  URL's scheme, host or port differs from `base_url`, and sends no request.
 - `extract_json` (and so `structured`) gave up at the first unclosed `[` or `{`
   (`Step [1 of 2: {"a": 1}` raised `ValueError`), and returned a leading
   citation such as `[1]` instead of the object after it
