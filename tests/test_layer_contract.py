@@ -20,6 +20,7 @@ functions, because a type-only upward edge is still a cycle in the design.
 from __future__ import annotations
 
 import ast
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -28,6 +29,7 @@ import pytest
 
 PACKAGE: Final = "executionkit"
 PACKAGE_DIR: Final = Path(__file__).resolve().parents[1] / PACKAGE
+ARCHIFY_CONFIG: Final = PACKAGE_DIR.parent / ".archify" / "analysis.config.json"
 
 # Lowest layer first. A member is a module name relative to the package; it
 # covers that module and its submodules. "" is the package root, matched exactly.
@@ -325,3 +327,48 @@ def test_checker_flags_a_lower_layer_importing_the_package_root(
     assert [(v.importer_layer, v.imported_layer) for v in found] == [
         ("engine", "facade")
     ]
+
+
+def _config_layer_of(path: str, groups: dict[str, list[str]]) -> list[str]:
+    """Return every config group whose globs match *path* (POSIX, repo-relative)."""
+    found: list[str] = []
+    for group, globs in groups.items():
+        for glob in globs:
+            hit = path.startswith(glob[:-2]) if glob.endswith("/**") else path == glob
+            if hit:
+                found.append(group)
+                break
+    return found
+
+
+def test_archify_config_matches_the_layers() -> None:
+    """``.archify/analysis.config.json`` draws the same layers this test enforces.
+
+    Archify reads the config for its architecture view. Without this check the
+    two maps drift, and the analysis reports a layer the code does not have.
+    """
+    config = json.loads(ARCHIFY_CONFIG.read_text(encoding="utf-8"))
+    groups: dict[str, list[str]] = config["modules"]["groups"]
+    assert config["boundaries"]["layers"] == groups
+    assert list(groups) == list(LAYERS)
+    unsupported = [
+        glob
+        for globs in groups.values()
+        for glob in globs
+        if "*" in glob.removesuffix("/**")
+    ]
+    assert not unsupported, f"use exact paths or dir/** globs only: {unsupported}"
+
+    repo = PACKAGE_DIR.parent
+    mismatched = []
+    for name, path in discover(PACKAGE_DIR).items():
+        expected = layers_of(name)
+        actual = _config_layer_of(path.relative_to(repo).as_posix(), groups)
+        if actual != expected:
+            mismatched.append(f"{name}: LAYERS {expected}, config {actual}")
+    assert not mismatched, "config groups differ from LAYERS:\n" + "\n".join(mismatched)
+
+    rules = {
+        rule["from"]: frozenset(rule["allow"]) for rule in config["boundaries"]["rules"]
+    }
+    assert rules == ALLOWED_EDGES
