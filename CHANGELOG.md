@@ -6,7 +6,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-17
+## [0.5.0] - 2026-12-18
 
 ### Added
 
@@ -40,6 +40,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - `react_loop` tools with a nullable parameter (list-valued JSON Schema `type`,
   such as `["string", "null"]`) no longer fail every call with a `TypeError`.
+- `react_loop` argument checks raised `AttributeError` on a boolean property
+  subschema (`"properties": {"x": true}`) and `TypeError` on a dict-valued
+  `type`. Tier A now leaves those to the full validator or its fail-closed
+  path, and returns an error string instead of raising.
+- A `Kit` with a `rate_limiter` did not pace `stream_consensus` or
+  `stream_react_loop`. Both now take one token per call, like every other
+  pattern.
+- `AnthropicBatchClient` HTTP error messages now pass through credential
+  redaction, and its `base_url` and `results_url` checks reject a bare `http`
+  or `https` with no host.
 - A pattern that failed after billed LLM calls could report zero cost, so
   `Kit.usage` undercounted. `ProviderError`, `RateLimitError`, `PermanentError`,
   `ConsensusFailedError` and other `ExecutionKitError`s raised from a pattern or
