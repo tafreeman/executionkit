@@ -8,6 +8,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `react_loop` tool arguments declared `integer` in the JSON Schema now accept an
+  integral float such as `3.0` (valid under JSON Schema draft 6+); `3.5` and
+  booleans are still rejected.
 - `extract_json` (and so `structured`) gave up at the first unclosed `[` or `{`
   (`Step [1 of 2: {"a": 1}` raised `ValueError`), and returned a leading
   citation such as `[1]` instead of the object after it

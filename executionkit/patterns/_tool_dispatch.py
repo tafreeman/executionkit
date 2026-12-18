@@ -73,6 +73,10 @@ def _matches_json_type(value: Any, type_name: str) -> bool:
     # Reject booleans explicitly when an integer or number is expected.
     if type_name in ("integer", "number") and isinstance(value, bool):
         return False
+    if type_name == "integer" and isinstance(value, float):
+        # JSON Schema (draft 6+) treats an integral float such as 3.0 as an
+        # integer. is_integer() is False for nan and inf.
+        return value.is_integer()
     return isinstance(value, _JSON_SCHEMA_TYPE_MAP[type_name])
 
 
@@ -88,31 +92,18 @@ def _check_arg_type(key: str, value: Any, prop_schema: Any) -> str | None:
     if not isinstance(prop_schema, Mapping):
         return None
     declared: Any = prop_schema.get("type")
-    if isinstance(declared, list):
-        known = [
-            t
-            for t in declared
-            if isinstance(t, str) and (t == "null" or t in _JSON_SCHEMA_TYPE_MAP)
-        ]
-        if not known or any(_matches_json_type(value, t) for t in known):
-            return None
-        return (
-            f"Argument '{key}' expected type {' or '.join(repr(t) for t in known)}, "
-            f"got {type(value).__name__}"
-        )
-    if not isinstance(declared, str):
+    names: list[Any] = declared if isinstance(declared, list) else [declared]
+    known = [
+        t
+        for t in names
+        if isinstance(t, str) and (t == "null" or t in _JSON_SCHEMA_TYPE_MAP)
+    ]
+    if not known or any(_matches_json_type(value, t) for t in known):
         return None
-    expected_type: str = declared
-    if not expected_type or expected_type not in _JSON_SCHEMA_TYPE_MAP:
-        return None
-    if expected_type in ("integer", "number") and isinstance(value, bool):
-        return f"Argument '{key}' expected type '{expected_type}', got bool"
-    if not isinstance(value, _JSON_SCHEMA_TYPE_MAP[expected_type]):
-        return (
-            f"Argument '{key}' expected type '{expected_type}', "
-            f"got {type(value).__name__}"
-        )
-    return None
+    return (
+        f"Argument '{key}' expected type {' or '.join(repr(t) for t in known)}, "
+        f"got {type(value).__name__}"
+    )
 
 
 def _jsonschema_available() -> bool:
