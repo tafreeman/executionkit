@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from executionkit.cost import CostTracker
 
 from executionkit.engine.retry import DEFAULT_RETRY, RetryConfig, with_retry
+from executionkit.errors import BudgetExhaustedError
 from executionkit.observability import TraceCallback, TraceEvent, emit_trace
 from executionkit.patterns._accounting import (
     _BUDGET_FIELD_LABELS,
@@ -41,12 +42,7 @@ from executionkit.patterns._accounting import (
     report_usage_on_error as report_usage_on_error,
 )
 from executionkit.patterns._checkpoint import run_checkpoint as run_checkpoint
-from executionkit.provider import (
-    BudgetExhaustedError,
-    LLMProvider,
-    LLMResponse,
-    StreamingProvider,
-)
+from executionkit.protocols import LLMProvider, LLMResponse, StreamingProvider
 from executionkit.types import StreamingPatternResult, TokenUsage
 
 

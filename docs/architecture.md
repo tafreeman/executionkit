@@ -35,11 +35,13 @@ Top-level modules:
 | `executionkit/__init__.py` | Public exports, version, and synchronous wrappers. |
 | `executionkit/_constants.py` | Shared internal defaults and limits. |
 | `executionkit/_http_transport.py` | HTTP request preparation, stdlib/httpx transport, credential redaction, and status mapping. |
+| `executionkit/_redaction.py` | Credential redaction shared by transports, patterns, and batches. |
 | `executionkit/_mock.py` | Scripted provider used by tests and examples. |
 | `executionkit/_sse_stream.py` | Server-Sent Events framing and incremental stream delta decoding. |
 | `executionkit/types.py` | Result, usage, tool, callback, and enum types. |
 | `executionkit/errors.py` | Exception hierarchy. |
-| `executionkit/provider.py` | Provider protocols, responses, and OpenAI-compatible HTTP transport. |
+| `executionkit/protocols.py` | Provider contract: `ToolCall`, `LLMResponse`, and the provider protocols. |
+| `executionkit/provider.py` | OpenAI-compatible HTTP transport; re-exports the provider contract and error tree. |
 | `executionkit/cost.py` | Mutable usage tracker and price arithmetic. |
 | `executionkit/kit.py` | Session facade, conversation history, and cumulative usage. |
 | `executionkit/compose.py` | Sequential `pipe()` execution. |

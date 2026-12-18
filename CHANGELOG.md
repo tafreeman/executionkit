@@ -43,6 +43,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The provider contract (`ToolCall`, `LLMResponse`, `LLMProvider`,
+  `ToolCallingProvider`, `StreamingProvider`) now lives in
+  `executionkit.protocols`, and credential redaction in
+  `executionkit._redaction`. Every old import from `executionkit.provider`
+  still works and yields the same object; only the classes' `__module__`
+  changes.
 - Dev-only: `hypothesis` added to the `dev` extra and `requirements.lock`;
   property tests for JSON extraction and vote tallying
   (`tests/engine/test_properties.py`). The runtime package remains

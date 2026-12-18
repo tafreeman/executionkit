@@ -17,7 +17,7 @@ from executionkit._constants import DEFAULT_TOOL_TIMEOUT_SECONDS
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from executionkit.provider import LLMProvider
+    from executionkit.protocols import LLMProvider
 
 T = TypeVar("T")
 
