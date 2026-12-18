@@ -39,6 +39,7 @@ RetryConfig(
         ProviderError,
     ),
     rate_limit_strategy: TokenBucket | None = None,
+    max_retry_after: float = 300.0,
 )
 ```
 

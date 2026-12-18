@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-07-03
-- Updated: 2026-12-14
+- Updated: 2026-12-18
 
 ## Context
 
@@ -19,8 +19,10 @@ operation if any entry did not succeed.
 
 Keep `executionkit.batches` out of top-level `executionkit.__all__` so the root
 package surface stays focused on live `LLMProvider` patterns and controls, while
-providing a PEP 562 `__getattr__` deprecation shim on `executionkit` during
-`0.4.x` for backwards compatibility.
+providing a PEP 562 `__getattr__` deprecation shim on `executionkit` for
+backwards compatibility. The shim first ships in 0.5.0, because the names moved
+after the 0.4.0 tag, and 0.6.0 removes it, so callers get one release of
+warnings.
 
 Reuse the same vote tallying as live consensus. Report returned token totals
 and set `llm_calls` to the number of batch entries, not the number of polling

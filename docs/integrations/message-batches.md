@@ -78,13 +78,25 @@ fetch the result file and parse every expected entry. `poll_interval` sets the d
 between status checks (5 seconds by default), and `timeout` is the wall-clock limit
 for waiting on the batch (1,800 seconds by default).
 
+## Results host and gateways
+
+`fetch_results()` sends your API key as the `x-api-key` header, so it refuses to
+fetch a `results_url` whose scheme, host or port differs from the client's
+`base_url`. It raises `ProviderError` and sends no request. Port comparison uses the
+scheme's default, so `https://host` and `https://host:443` match.
+
+If you point `base_url` at a gateway or proxy that serves batch results from a
+second host, such as an object-storage URL, expose those results on the `base_url`
+origin. A `results_url` on any other origin fails, even when that host is yours.
+
 ## Failure behavior
 
 The helpers return all results or none. Any entry that did not succeed, a missing
-or duplicate `custom_id`, a missing batch ID or result URL, and a polling timeout
-each raise `ProviderError`, and HTTP 429 raises `RateLimitError` with `retry_after`.
-When any entry fails, the successful entries are not returned either, so your code
-cannot mistake an incomplete set for a complete one.
+or duplicate `custom_id`, a missing batch ID or result URL, a result URL on a
+different origin than `base_url`, and a polling timeout each raise `ProviderError`,
+and HTTP 429 raises `RateLimitError` with `retry_after`. When any entry fails, the
+successful entries are not returned either, so your code cannot mistake an
+incomplete set for a complete one.
 
 `result.cost.llm_calls` is the number of batch entries, not the number of HTTP poll
 requests, and input and output tokens are summed across entries.

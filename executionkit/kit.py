@@ -225,6 +225,11 @@ class Kit:
         **one** generation (no voting).  Token deltas arrive live and
         ``result.cost`` becomes accurate once the stream is drained, at which
         point the spend is folded into this Kit's cumulative :attr:`usage`.
+
+        Streaming ignores :class:`~executionkit.engine.retry.RetryConfig`: the
+        method takes no ``retry`` argument, because a partial stream cannot be
+        replayed. A failed stream is not retried; the Kit's rate limiter still
+        paces the call.
         """
         return await self._stream_single(
             prompt,
@@ -252,6 +257,11 @@ class Kit:
         :meth:`react` but is **not** executed (tool-call deltas carry no
         message content).  ``result.cost`` is accurate after the stream drains
         and folds into this Kit's :attr:`usage`.
+
+        Streaming ignores :class:`~executionkit.engine.retry.RetryConfig`: the
+        method takes no ``retry`` argument, because a partial stream cannot be
+        replayed. A failed stream is not retried; the Kit's rate limiter still
+        paces the call.
         """
         del tools  # accepted for parity with react(); not executed when streaming
         return await self._stream_single(
@@ -279,6 +289,7 @@ class Kit:
                 f"{type(provider).__name__} does not implement stream()."
             )
             raise TypeError(msg)
+        await self._acquire_rate_limit()
         local = CostTracker()
         result = await checked_stream(
             provider,

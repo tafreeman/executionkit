@@ -7,11 +7,11 @@ import datetime as _dt
 import email.utils
 import json
 import math
-import re
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from executionkit._redaction import _redact_sensitive as _redact_sensitive
 from executionkit.errors import (
     LLMError,
     PermanentError,
@@ -32,8 +32,9 @@ def validate_base_url_scheme(base_url: str) -> None:
     Localhost and private-range IPs are intentionally NOT blocked — local LLM
     servers (Ollama, LM Studio, vLLM) are a primary use case.
     """
-    scheme = base_url.split("://", maxsplit=1)[0].lower()
-    if scheme not in {"http", "https"}:
+    scheme, delimiter, _ = base_url.partition("://")
+    scheme = scheme.lower()
+    if not delimiter or scheme not in {"http", "https"}:
         raise ValueError(
             f"base_url scheme must be 'http' or 'https', got '{scheme}://'. "
             "Use an http:// or https:// URL (e.g. http://localhost:11434/v1)."
@@ -227,38 +228,6 @@ def _load_json(raw: bytes) -> dict[str, Any]:
     if not isinstance(loaded, dict):
         raise ProviderError("Provider returned a non-object JSON payload")
     return loaded
-
-
-def _redact_sensitive(text: str) -> str:
-    """Replace credential-like substrings with ``[REDACTED]``.
-
-    Matches common API key/token shapes and authorization phrases.
-    Case-insensitive so ``API_KEY=``, ``api_key=``, ``Password=`` etc. are
-    all caught.  Also handles URL query-string boundaries (``?`` / ``&``)
-    where a word boundary ``\\b`` anchor does not fire.
-    """
-    return re.sub(
-        r"""(?ix)
-        # Named-service token patterns (prefix-anchored, no false positives)
-        \b(?:
-            gh[pousr]_[A-Za-z0-9_]{4,}
-            | AIza[A-Za-z0-9_-]{8,}
-            | xox[bpoa]-[A-Za-z0-9-]{8,}
-            | gsk_[A-Za-z0-9_]{4,}
-            | sk[-_][^\s'"<>]{4,}
-        )
-        |
-        # Key-name=value pairs — word-boundary OR query-string boundary (?/&).
-        (?:\b|(?<=[?&]))
-        (?:api_?key|access_?key|password|passwd|key|token|secret|auth)
-        [=:][^\s'"<>&]{4,}
-        |
-        # "Bearer <value>", "token <value>", "secret <value>" (case-insensitive)
-        \b(?:bearer|token|secret)\s+[A-Za-z0-9._~+/\-=]{4,}
-        """,
-        "[REDACTED]",
-        text,
-    )
 
 
 def _parse_retry_after(header_value: str, default: float = 1.0) -> float:

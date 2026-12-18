@@ -9,7 +9,7 @@ ExecutionKit is an async Python library of LLM call patterns (consensus, refine 
 - `requirements.lock` matches the dev extra — `scripts/check_lock_parity.py`. Checked: `ci.yml` `test` job.
 - Public exports and docs match the source tree — `executionkit/__init__.py`, `docs/`. Checked: `scripts/check_doc_facts.py` and `tests/test_exports.py`, in `ci.yml` `test` job.
 - Approval timeout defaults to `"raise"`; `"approve"` is fail-open and must stay explicit — `executionkit/approval.py`, ADR-009. Checked: `tests/test_approval.py`.
-- Provider error text and `repr` never expose credentials — `executionkit/provider.py` (`_redact_sensitive`, `Provider.__repr__`). Checked: `tests/test_provider.py`.
+- Provider error text and `repr` never expose credentials — `executionkit/_redaction.py` (`_redact_sensitive`), `executionkit/provider.py` (`Provider.__repr__`). Checked: `tests/test_provider.py`.
 - The Agent SDK transport never reads, stores or forwards an API key; the CLI subprocess cannot inherit one — `executionkit/claude_sdk.py`, ADR-016. Checked: `tests/test_claude_sdk.py`, `ci.yml` `claude-sdk` job.
 - `react_loop` validates before running a tool: duplicate names, per-round call cap, schema, approval, timeout, truncated output, redacted trace args — `executionkit/patterns/`, ADR-015. Checked: `tests/patterns/`.
 - Value types are frozen and metadata is a read-only mapping (`MappingProxyType`) — `executionkit/types.py`. Checked: `tests/test_types.py`.
@@ -22,7 +22,8 @@ ExecutionKit is an async Python library of LLM call patterns (consensus, refine 
 | Path | Look for |
 |---|---|
 | `executionkit/approval.py` | Fail-open or default-approve paths; timeout policy changes; sync callbacks blocking the event loop. |
-| `executionkit/provider.py` | URL scheme handling, header or key leakage, unredacted error text, retry/backoff and token-count range checks. |
+| `executionkit/provider.py` | URL scheme handling, header or key leakage, unredacted error text, retry/backoff. |
+| `executionkit/_redaction.py`, `executionkit/protocols.py` | Redaction patterns that miss a credential shape; token-count range checks (`_usage_int`); the re-exports in `provider.py` staying identical objects. |
 | `executionkit/claude_sdk.py` | Anything that passes, logs or inherits credentials into the CLI subprocess; silently ignored options. |
 | `executionkit/routing.py` | A rule or fallback that sends a prompt to an unintended provider. |
 | `executionkit/mcp/**` | Writes to stdout other than JSON-RPC frames; new tools or transports; env-var handling; protocol-version claims without the machinery. |

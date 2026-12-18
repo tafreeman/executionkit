@@ -18,7 +18,7 @@ from executionkit.patterns.base import (
     run_checkpoint,
     validate_score,
 )
-from executionkit.provider import LLMProvider  # noqa: TC001
+from executionkit.protocols import LLMProvider  # noqa: TC001
 from executionkit.types import Evaluator, PatternResult, TokenUsage
 
 if TYPE_CHECKING:

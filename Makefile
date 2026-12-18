@@ -1,32 +1,39 @@
 PYTHON ?= python
 PIP ?= $(PYTHON) -m pip
+RUFF_PATHS := executionkit/ tests/ scripts/
 ARCHIVE_ZIP := dist/executionkit-clean.zip
 # Tracked paths check-hygiene rejects: site/ and _bmad/ directories and files
 # named exactly tempdatat.md, at any depth (tempdatat.md.example is allowed).
 HYGIENE_ARTIFACT_RE := (^|/)(site|_bmad)/|(^|/)tempdatat\.md$$
 
-.PHONY: dev-setup lint format format-check type-check test coverage build clean archive check-hygiene docs-check docs-serve docs-build docs-deploy
+.PHONY: dev-setup lint format format-check type-check test coverage security check build clean archive check-hygiene docs-check docs-serve docs-build docs-deploy
 
 dev-setup:
 	$(PIP) install -e ".[dev,docs]" pip-audit
 
 lint:
-	ruff check .
+	$(PYTHON) -m ruff check $(RUFF_PATHS)
 
 format:
-	ruff format .
+	$(PYTHON) -m ruff format $(RUFF_PATHS)
 
 format-check:
-	ruff format . --check
+	$(PYTHON) -m ruff format --check $(RUFF_PATHS)
 
 type-check:
-	mypy --strict executionkit/
+	$(PYTHON) -m mypy --strict executionkit/
 
 test:
-	pytest
+	$(PYTHON) -m pytest
 
 coverage:
-	pytest --cov=executionkit --cov-fail-under=80
+	$(PYTHON) -m pytest --cov=executionkit --cov-fail-under=80
+
+security:
+	$(PYTHON) -m bandit -r executionkit/ -c pyproject.toml
+	$(PYTHON) -m pip_audit --requirement requirements.lock
+
+check: lint format-check type-check docs-check check-hygiene test security
 
 build:
 	$(PYTHON) -m build

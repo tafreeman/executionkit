@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/executionkit)](https://pypi.org/project/executionkit/)
 [![CI](https://github.com/tafreeman/executionkit/actions/workflows/ci.yml/badge.svg)](https://github.com/tafreeman/executionkit/actions/workflows/ci.yml)
-[![Docs](https://img.shields.io/badge/docs-MkDocs-amber)](https://tafreeman.github.io/executionkit/)
+[![Docs](https://img.shields.io/badge/docs-MkDocs-f59e0b)](https://tafreeman.github.io/executionkit/)
 
 </div>
 

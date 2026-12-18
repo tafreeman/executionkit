@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from executionkit.engine import json_extraction
 from executionkit.engine.convergence import ConvergenceDetector
 from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.parallel import gather_resilient, gather_strict
@@ -276,7 +277,7 @@ class TestWithRetry:
     async def test_rate_limit_retry_after_respected(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """RateLimitError.retry_after must be used as a lower bound on sleep delay."""
+        """RateLimitError.retry_after is a sleep lower bound (below the cap)."""
         import asyncio as _asyncio
 
         sleep_calls: list[float] = []
@@ -300,6 +301,76 @@ class TestWithRetry:
         assert result == "ok"
         assert sleep_calls, "asyncio.sleep must have been called"
         assert sleep_calls[0] >= 5.0, f"Expected sleep >= 5.0s, got {sleep_calls[0]}"
+
+    async def test_retry_after_above_max_retry_after_is_capped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A huge server Retry-After must not become a huge sleep or drain."""
+        import asyncio as _asyncio
+
+        sleep_calls: list[float] = []
+        drain_calls: list[float] = []
+
+        async def fake_sleep(seconds: float) -> None:
+            sleep_calls.append(seconds)
+
+        class _Bucket:
+            async def acquire(self) -> None:
+                return None
+
+            def drain(self, seconds: float) -> None:
+                drain_calls.append(seconds)
+
+        monkeypatch.setattr(_asyncio, "sleep", fake_sleep)
+
+        calls = 0
+
+        async def fn() -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RateLimitError("limited", retry_after=1e9)
+            return "ok"
+
+        cfg = RetryConfig(
+            max_retries=1,
+            base_delay=0.0,
+            max_delay=1.0,
+            max_retry_after=30.0,
+            rate_limit_strategy=_Bucket(),  # type: ignore[arg-type]
+        )
+        assert await with_retry(fn, cfg) == "ok"
+        assert sleep_calls == [30.0]
+        assert drain_calls == [30.0]
+
+    async def test_retry_after_below_cap_is_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio as _asyncio
+
+        sleep_calls: list[float] = []
+
+        async def fake_sleep(seconds: float) -> None:
+            sleep_calls.append(seconds)
+
+        monkeypatch.setattr(_asyncio, "sleep", fake_sleep)
+        calls = 0
+
+        async def fn() -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RateLimitError("limited", retry_after=7.0)
+            return "ok"
+
+        cfg = RetryConfig(max_retries=1, base_delay=0.0, max_retry_after=30.0)
+        assert await with_retry(fn, cfg) == "ok"
+        assert sleep_calls == [7.0]
+
+    def test_max_retry_after_defaults_and_validates(self) -> None:
+        assert RetryConfig().max_retry_after == 300.0
+        with pytest.raises(ValueError, match="max_retry_after"):
+            RetryConfig(max_retry_after=-1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +759,87 @@ class TestExtractJson:
         text = 'Use the format {key: value}. Here is the data: {"a": 1}'
         result = extract_json(text)
         assert result == {"a": 1}
+
+    def test_unclosed_opener_does_not_hide_later_object(self) -> None:
+        # EK-02: "Step [1 of 2: ..." opens a bracket that never closes. The
+        # object after it is still balanced and must be found.
+        assert extract_json('Step [1 of 2: {"a": 1}') == {"a": 1}
+
+    def test_unclosed_opener_before_valid_array(self) -> None:
+        assert extract_json("Step [1 of 2: [3, 4]") == [3, 4]
+
+    def test_leading_citation_does_not_beat_later_object(self) -> None:
+        text = 'See [1] for details: {"answer": 2}'
+        assert extract_json(text) == {"answer": 2}
+
+    def test_scalar_list_alone_is_still_returned(self) -> None:
+        # With no object after it, the bracketed list is the best answer.
+        assert extract_json("See [1] for details.") == [1]
+        assert extract_json("Scores: [1, 2, 3]") == [1, 2, 3]
+
+    def test_top_level_list_response_is_returned(self) -> None:
+        assert extract_json("[1, 2, 3]") == [1, 2, 3]
+
+    def test_first_container_list_still_wins(self) -> None:
+        # Only a list of bare scalars yields to a later object.
+        text = '[{"a": 1}] then {"b": 2}'
+        assert extract_json(text) == [{"a": 1}]
+
+    def test_fence_takes_precedence_over_leading_citation(self) -> None:
+        text = 'See [1]. Step [2 of 3:\n```json\n{"a": 1}\n```\n{"b": 2}'
+        assert extract_json(text) == {"a": 1}
+
+    def test_many_unclosed_openers_scan_is_linear(self) -> None:
+        import time
+
+        text = "[" * 50_000 + ' {"a": 1}'
+        start = time.perf_counter()
+        assert extract_json(text) == {"a": 1}
+        assert time.perf_counter() - start < 2.0
+
+    @staticmethod
+    def _count_opener_scan(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        """Count the characters ``_OpenerCursor`` reads through ``str.find``.
+
+        The cursor searches each opener kind forward only and never re-reads
+        text it has passed, so one scan reads at most ``2 * len(text)``
+        characters, one pass per opener kind. A suffix search per candidate
+        reads about ``len(text) ** 2 / 2``. Counting replaces a wall-clock
+        bound, which failed under CI's coverage tracing.
+        """
+        scanned = [0]
+
+        class _CountingText(str):
+            def find(self, sub: str, start: int = 0) -> int:  # type: ignore[override]
+                index = str.find(self, sub, start)
+                scanned[0] += (len(self) if index == -1 else index + 1) - start
+                return index
+
+        original_init = json_extraction._OpenerCursor.__init__
+
+        def counting_init(cursor: Any, text: str) -> None:
+            original_init(cursor, _CountingText(text))
+
+        monkeypatch.setattr(json_extraction._OpenerCursor, "__init__", counting_init)
+        return scanned
+
+    def test_many_scalar_lists_without_object_is_linear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Each completed ``[1]`` is kept only as a fallback, so the scan goes on;
+        # a suffix search for ``{`` per list would make this quadratic.
+        scanned = self._count_opener_scan(monkeypatch)
+        text = "See " + "[1] " * 20_000
+        assert extract_json(text) == [1]
+        assert 0 < scanned[0] <= 2 * len(text)
+
+    def test_many_scalar_lists_then_object_is_linear(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        scanned = self._count_opener_scan(monkeypatch)
+        text = "See " + "[1] " * 20_000 + '{"a": 1}'
+        assert extract_json(text) == {"a": 1}
+        assert 0 < scanned[0] <= 2 * len(text)
 
 
 # ---------------------------------------------------------------------------

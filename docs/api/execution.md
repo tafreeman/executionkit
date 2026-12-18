@@ -29,7 +29,9 @@ four dispatched attempts for a retryable failure. Only `RateLimitError` and
 attempt up to `max_delay`, and the actual wait is a random value below that ceiling
 (full jitter), which spreads out retries from many tasks that failed at the same
 time. For a `RateLimitError`, the wait is never shorter than the error's
-`retry_after`, even when that exceeds `max_delay`.
+`retry_after`, even when that exceeds `max_delay`. That server-supplied value is
+itself capped at `max_retry_after` (300 seconds by default), for the sleep and for
+the rate-limit bucket drain, so a bad `Retry-After` header cannot stall a call.
 
 ::: executionkit.engine.rate_bucket.TokenBucket
 

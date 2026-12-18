@@ -5,27 +5,7 @@ repo_url: https://github.com/tafreeman/executionkit
 repo_name: tafreeman/executionkit
 edit_uri: edit/main/docs/
 
-# Exclude internal/legacy artifacts from the public site without deleting them.
-exclude_docs: |
-  analysis/
-  planning/
-  review-process/
-  c4/
-  test-audit/
-  advanced/
-  bmad-index.md
-  component-inventory.md
-  contribution-guide.md
-  deployment-guide.md
-  development-guide.md
-  engine-internals.md
-  project-context.md
-  project-overview.md
-  source-tree-analysis.md
-  testing-guide.md
-
-# Treat broken public links as build failures. Omitted local/generated files
-# are listed under exclude_docs above and do not belong to the public site.
+# Treat broken public links as build failures.
 validation:
   omitted_files: info
   absolute_links: warn

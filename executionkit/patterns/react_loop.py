@@ -16,6 +16,7 @@ from executionkit.engine.messages import (
     system_message,
     user_message,
 )
+from executionkit.errors import MaxIterationsError
 from executionkit.patterns._checkpoint import build_react_checkpoint_state
 from executionkit.patterns._tool_dispatch import (
     _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
@@ -42,11 +43,7 @@ from executionkit.patterns.base import (
     checked_complete,
     run_checkpoint,
 )
-from executionkit.provider import (
-    MaxIterationsError,
-    ToolCallingProvider,
-    _provider_supports_tools,
-)
+from executionkit.protocols import ToolCallingProvider, _provider_supports_tools
 from executionkit.types import PatternResult, TerminationReason, TokenUsage, Tool
 
 if TYPE_CHECKING:

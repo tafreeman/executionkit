@@ -1,0 +1,152 @@
+{
+  "exclude": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/coverage/**",
+    "**/*.d.ts",
+    "**/.venv/**",
+    "**/venv/**",
+    "**/site-packages/**",
+    "**/__pycache__/**",
+    "**/.pytest_cache/**",
+    "**/.git/**",
+    "**/_archive/**",
+    ".claude/**",
+    ".archify/**",
+    "site/**",
+    "docs/**"
+  ],
+  "modules": {
+    "groups": {
+      "kernel": [
+        "executionkit/types.py",
+        "executionkit/errors.py",
+        "executionkit/cost.py",
+        "executionkit/observability.py",
+        "executionkit/telemetry.py",
+        "executionkit/approval.py",
+        "executionkit/_constants.py",
+        "executionkit/protocols.py",
+        "executionkit/_redaction.py"
+      ],
+      "providers": [
+        "executionkit/provider.py",
+        "executionkit/_http_transport.py",
+        "executionkit/_sse_stream.py",
+        "executionkit/claude_sdk.py",
+        "executionkit/_mock.py"
+      ],
+      "engine": [
+        "executionkit/engine/**"
+      ],
+      "patterns": [
+        "executionkit/patterns/**"
+      ],
+      "facade": [
+        "executionkit/__init__.py",
+        "executionkit/kit.py",
+        "executionkit/compose.py",
+        "executionkit/routing.py",
+        "executionkit/planning.py",
+        "executionkit/workflow.py",
+        "executionkit/evals.py"
+      ],
+      "integrations": [
+        "executionkit/mcp/**",
+        "executionkit/batches/**"
+      ]
+    }
+  },
+  "boundaries": {
+    "layers": {
+      "kernel": [
+        "executionkit/types.py",
+        "executionkit/errors.py",
+        "executionkit/cost.py",
+        "executionkit/observability.py",
+        "executionkit/telemetry.py",
+        "executionkit/approval.py",
+        "executionkit/_constants.py",
+        "executionkit/protocols.py",
+        "executionkit/_redaction.py"
+      ],
+      "providers": [
+        "executionkit/provider.py",
+        "executionkit/_http_transport.py",
+        "executionkit/_sse_stream.py",
+        "executionkit/claude_sdk.py",
+        "executionkit/_mock.py"
+      ],
+      "engine": [
+        "executionkit/engine/**"
+      ],
+      "patterns": [
+        "executionkit/patterns/**"
+      ],
+      "facade": [
+        "executionkit/__init__.py",
+        "executionkit/kit.py",
+        "executionkit/compose.py",
+        "executionkit/routing.py",
+        "executionkit/planning.py",
+        "executionkit/workflow.py",
+        "executionkit/evals.py"
+      ],
+      "integrations": [
+        "executionkit/mcp/**",
+        "executionkit/batches/**"
+      ]
+    },
+    "rules": [
+      {
+        "from": "kernel",
+        "allow": [],
+        "reason": "shared vocabulary (types, errors, cost, observability, the provider contract) imports nothing above it"
+      },
+      {
+        "from": "providers",
+        "allow": [
+          "kernel"
+        ],
+        "reason": "concrete transports and test doubles depend on the kernel only"
+      },
+      {
+        "from": "engine",
+        "allow": [
+          "kernel"
+        ],
+        "reason": "provider-agnostic mechanics (retry, voting, parsing) depend on the kernel only"
+      },
+      {
+        "from": "patterns",
+        "allow": [
+          "engine",
+          "kernel"
+        ],
+        "reason": "reasoning patterns compose the engine over the kernel and never pick a provider"
+      },
+      {
+        "from": "facade",
+        "allow": [
+          "patterns",
+          "engine",
+          "providers",
+          "kernel"
+        ],
+        "reason": "the package root, Kit and the orchestration helpers compose every lower layer"
+      },
+      {
+        "from": "integrations",
+        "allow": [
+          "facade",
+          "patterns",
+          "engine",
+          "providers",
+          "kernel"
+        ],
+        "reason": "opt-in mcp and batches subpackages may use any layer; nothing below imports them except the ADR-014 shim allowlisted in tests/test_layer_contract.py"
+      }
+    ]
+  }
+}

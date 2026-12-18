@@ -35,11 +35,13 @@ Top-level modules:
 | `executionkit/__init__.py` | Public exports, version, and synchronous wrappers. |
 | `executionkit/_constants.py` | Shared internal defaults and limits. |
 | `executionkit/_http_transport.py` | HTTP request preparation, stdlib/httpx transport, credential redaction, and status mapping. |
+| `executionkit/_redaction.py` | Credential redaction shared by transports, patterns, and batches. |
 | `executionkit/_mock.py` | Scripted provider used by tests and examples. |
 | `executionkit/_sse_stream.py` | Server-Sent Events framing and incremental stream delta decoding. |
 | `executionkit/types.py` | Result, usage, tool, callback, and enum types. |
 | `executionkit/errors.py` | Exception hierarchy. |
-| `executionkit/provider.py` | Provider protocols, responses, and OpenAI-compatible HTTP transport. |
+| `executionkit/protocols.py` | Provider contract: `ToolCall`, `LLMResponse`, and the provider protocols. |
+| `executionkit/provider.py` | OpenAI-compatible HTTP transport; re-exports the provider contract and error tree. |
 | `executionkit/cost.py` | Mutable usage tracker and price arithmetic. |
 | `executionkit/kit.py` | Session facade, conversation history, and cumulative usage. |
 | `executionkit/compose.py` | Sequential `pipe()` execution. |
@@ -139,6 +141,9 @@ enforcing.
 The `LLMProvider` protocol requires a single async `complete()` method.
 `ToolCallingProvider` extends it with an explicit tool-support marker, and
 `StreamingProvider` adds a `stream()` method that returns an async iterator.
+Streaming bypasses `with_retry()`: a partial stream cannot be replayed, so
+`RetryConfig` does not apply to it, while budget checks, tracing and the `Kit`
+rate limiter still do.
 
 The concrete `Provider`:
 
@@ -155,8 +160,11 @@ transport does not discover model capabilities.
 ## Tool execution boundary
 
 `react_loop()` treats model-requested tool calls as untrusted input. It rejects
-duplicate tool names at start and validates arguments, using full JSON Schema
-when `jsonschema` is installed. It then asks the configured `ApprovalGate`,
+duplicate tool names at start. For each call it asks the configured
+`ApprovalGate` first, so the approver sees the arguments before they are
+checked. An approved call (or any call when no gate is set) is then checked
+against the registered tools and validated, using full JSON Schema when
+`jsonschema` is installed. A denied call is never validated or run. The loop
 applies a timeout, runs calls from one round concurrently, and truncates each
 observation before adding it to the history. These checks do not replace
 authorization inside a tool. See [ReAct tool loop](patterns/react-loop.md) and

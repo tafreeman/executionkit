@@ -537,3 +537,46 @@ async def test_slotted_error_attributes_survive_cost_accumulation(runner: str) -
     assert (info.value.region, info.value.limit) == ("eu", 7)
     assert not hasattr(info.value, "unused")
     assert info.value.cost == _usage(3)
+
+
+class _SlottedCostError(Exception):
+    """Exception storing cost in a slot rather than its inherited __dict__."""
+
+    __slots__ = ("cost", "detail")
+
+    def __init__(self, message: str, detail: str = "x") -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+class _SlottedDetailError(Exception):
+    """Exception with a detail slot and an inherited __dict__ for cost."""
+
+    __slots__ = ("detail",)
+
+    def __init__(self, message: str, detail: str = "x") -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+def test_set_error_cost_and_with_cost_on_slots_only_exceptions() -> None:
+    from executionkit.errors import set_error_cost, with_cost
+
+    err_with_slot = _SlottedCostError("boom", detail="d1")
+    set_error_cost(err_with_slot, _usage(4))
+    assert err_with_slot.cost == _usage(4)
+    assert "cost" not in vars(err_with_slot)
+
+    copied = with_cost(err_with_slot, _usage(7))
+    assert isinstance(copied, _SlottedCostError)
+    assert copied.detail == "d1"
+    assert copied.cost == _usage(7)
+    assert "cost" not in vars(copied)
+
+    err_no_slot = _SlottedDetailError("boom", detail="d2")
+    set_error_cost(err_no_slot, _usage(2))
+    copied_no_slot = with_cost(err_no_slot, _usage(5))
+    assert isinstance(copied_no_slot, _SlottedDetailError)
+    assert copied_no_slot.detail == "d2"
+    assert copied_no_slot.cost == _usage(5)
+    assert err_no_slot.cost == _usage(2)

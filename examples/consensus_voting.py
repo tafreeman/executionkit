@@ -9,8 +9,7 @@ Run:
 import asyncio
 import os
 
-from executionkit import Provider, consensus
-from executionkit.types import VotingStrategy
+from executionkit import Provider, VotingStrategy, consensus
 
 
 async def majority_example(provider: Provider) -> None:
