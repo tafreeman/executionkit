@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A server-supplied `Retry-After` was honoured without limit, so
+  `RateLimitError(retry_after=1e9)` made `with_retry` sleep for 1e9 seconds and
+  drain the rate bucket for as long. `RetryConfig` has a new
+  `max_retry_after` field (default 300 seconds) that caps both.
 - `extract_json` (and so `structured`) gave up at the first unclosed `[` or `{`
   (`Step [1 of 2: {"a": 1}` raised `ValueError`), and returned a leading
   citation such as `[1]` instead of the object after it

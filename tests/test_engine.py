@@ -277,7 +277,7 @@ class TestWithRetry:
     async def test_rate_limit_retry_after_respected(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """RateLimitError.retry_after must be used as a lower bound on sleep delay."""
+        """RateLimitError.retry_after is a sleep lower bound (below the cap)."""
         import asyncio as _asyncio
 
         sleep_calls: list[float] = []
@@ -301,6 +301,76 @@ class TestWithRetry:
         assert result == "ok"
         assert sleep_calls, "asyncio.sleep must have been called"
         assert sleep_calls[0] >= 5.0, f"Expected sleep >= 5.0s, got {sleep_calls[0]}"
+
+    async def test_retry_after_above_max_retry_after_is_capped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A huge server Retry-After must not become a huge sleep or drain."""
+        import asyncio as _asyncio
+
+        sleep_calls: list[float] = []
+        drain_calls: list[float] = []
+
+        async def fake_sleep(seconds: float) -> None:
+            sleep_calls.append(seconds)
+
+        class _Bucket:
+            async def acquire(self) -> None:
+                return None
+
+            def drain(self, seconds: float) -> None:
+                drain_calls.append(seconds)
+
+        monkeypatch.setattr(_asyncio, "sleep", fake_sleep)
+
+        calls = 0
+
+        async def fn() -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RateLimitError("limited", retry_after=1e9)
+            return "ok"
+
+        cfg = RetryConfig(
+            max_retries=1,
+            base_delay=0.0,
+            max_delay=1.0,
+            max_retry_after=30.0,
+            rate_limit_strategy=_Bucket(),  # type: ignore[arg-type]
+        )
+        assert await with_retry(fn, cfg) == "ok"
+        assert sleep_calls == [30.0]
+        assert drain_calls == [30.0]
+
+    async def test_retry_after_below_cap_is_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio as _asyncio
+
+        sleep_calls: list[float] = []
+
+        async def fake_sleep(seconds: float) -> None:
+            sleep_calls.append(seconds)
+
+        monkeypatch.setattr(_asyncio, "sleep", fake_sleep)
+        calls = 0
+
+        async def fn() -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RateLimitError("limited", retry_after=7.0)
+            return "ok"
+
+        cfg = RetryConfig(max_retries=1, base_delay=0.0, max_retry_after=30.0)
+        assert await with_retry(fn, cfg) == "ok"
+        assert sleep_calls == [7.0]
+
+    def test_max_retry_after_defaults_and_validates(self) -> None:
+        assert RetryConfig().max_retry_after == 300.0
+        with pytest.raises(ValueError, match="max_retry_after"):
+            RetryConfig(max_retry_after=-1.0)
 
 
 # ---------------------------------------------------------------------------
