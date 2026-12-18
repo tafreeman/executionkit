@@ -8,7 +8,7 @@ tags:
 
 `react_loop()` lets a model request registered tools inside a bounded loop.
 Each round returns either a final answer or one or more tool calls. The loop
-validates and optionally approves the calls, runs them with timeouts, adds
+optionally approves the calls, then validates and runs them with timeouts, adds
 their results to the conversation, and asks the model again.
 
 ## When to use / when not to use
@@ -36,7 +36,7 @@ sequenceDiagram
             react-->>App: PatternResult(value=content, ...)
         else has tool_calls
             react->>react: append assistant msg with tool_calls
-            react->>react: validate and approve requested calls
+            react->>react: approve (if gated), then validate requested calls
             par accepted tool calls
                 react->>Tool: execute(**args) with timeout
                 Tool-->>react: result string (truncated to max_observation_chars)
