@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "accepted": [
+    {
+      "id": "ARCH-94ca3f5a0230",
+      "code": "architecture/boundary",
+      "reason": "PEP 562 shim re-exporting the old top-level batch names (ADR-014). It ships in 0.5.0 and 0.6.0 removes it, which clears this finding.",
+      "sha256": "16c095933552164ecdcfdeadf8d5d3dd00fda990ca09fa646811ebcb7dc3ab7e"
+    },
+    {
+      "id": "COUP-187bc40b07ac",
+      "code": "coupling/internal-leak",
+      "reason": "Kernel is nine sibling top-level modules, so the group has no single entry file. Users import these names from the package root.",
+      "sha256": "3c37dd3a2ce09d42d0b9a1011644531d316c52124bfb4bc14e32eefcf48ef588"
+    },
+    {
+      "id": "COUP-20c9dd3c62e6",
+      "code": "coupling/concentration",
+      "reason": "Kernel is the shared vocabulary every layer imports and it imports nothing (ALLOWED_EDGES kernel is empty). Concentration here is the design.",
+      "sha256": "ffa32f5e1b8ae4e6348e98542485d792b0972a4d0962794e1eab0b4db3bca308"
+    },
+    {
+      "id": "COUP-6ad1a6f380e3",
+      "code": "coupling/internal-leak",
+      "reason": "engine/__init__.py is a package marker by design (docs/architecture.md); callers import engine submodules, which is the documented shape.",
+      "sha256": "9df04de28c9569887c3d16d6661c0ab6d49dc35855c315aaeb58f0ae49e08eb1"
+    },
+    {
+      "id": "COUP-72ea624b8ef8",
+      "code": "coupling/internal-leak",
+      "reason": "The facade imports pattern modules directly to build the package root; patterns/__init__.py re-exports the five patterns for users.",
+      "sha256": "b1f24f39f10d1bee9354ed7e9bf01bab6bfb8abddacac84fdc1e5982eb70de38"
+    },
+    {
+      "id": "COUP-cec8fdb545a8",
+      "code": "coupling/concentration",
+      "reason": "Patterns, facade and integrations all build on engine by design (docs/architecture.md, ALLOWED_EDGES). Concentration on the engine layer is the intended shape.",
+      "sha256": "ad18b1bf3aa5d13a0e67589ca3ad8a581cfc704d9b65a6df579ab72daca364fc"
+    },
+    {
+      "id": "COUP-f240d2bd0eb4",
+      "code": "coupling/internal-leak",
+      "reason": "Providers is five sibling top-level modules, so the group has no single entry file. Users import the provider names from the package root.",
+      "sha256": "c9d95d2767f346f830957bfccf70897551b79ef648408307b756ab62cf0a34c4"
+    },
+    {
+      "id": "COUP-fa99274901cd",
+      "code": "coupling/cycle",
+      "reason": "Package-level loop made of the lazy batch shim (facade to integrations) and mcp/server.py reading executionkit.__version__. No module-scope cycle; it clears when 0.6.0 removes the shim.",
+      "sha256": "7823312e84630201e42d374428b5433797d2795f8ac87523fb0fb1b6cea4ba19"
+    }
+  ]
+}
