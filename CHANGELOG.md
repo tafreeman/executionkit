@@ -6,6 +6,36 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- Instrument the checked-call trace events with schema-v2 payloads and add a
+  telemetry collector (`executionkit/telemetry.py`). `llm_call_start` /
+  `llm_call_end` / `llm_call_error` now carry `schema_version`, a `call_id`
+  correlating every physical attempt of one logical call, per-attempt
+  `attempt_id`s, ISO-8601 dispatch timestamps and `duration_ms`, the requested
+  *and* provider-served model names, `attempts`/`retry_count`, an explicit
+  `budget_exhausted` flag separating budget refusals from provider failures,
+  and `usage_reported` with `None` (never fabricated `0`) token counts when a
+  provider returns no usage — streaming calls included. The new
+  `TraceCollector` callback joins those events into per-call `CallRecord`s and
+  renders a portable, JSON-safe `summary()`; per-call usage comes from each
+  end event's own token keys, never from the cumulative `cost` tracker
+  snapshot, and cost is computed only from caller-supplied rates over calls
+  whose providers reported usage. Payloads are additive over the original
+  keys, and the budget-check → `reserve_call()` no-await critical section is
+  unchanged.
+  This entry was listed under 0.4.0 by mistake; the module merged after the
+  0.4.0 tag and first ships in 0.5.0.
+
+### Deprecated
+
+- Importing `AnthropicBatchClient`, `consensus_batch` or `map_batch` from the
+  top-level `executionkit` package now emits `DeprecationWarning`. Import them
+  from `executionkit.batches` instead; the top-level names will be removed in
+  0.6.0.
+
 ### Fixed
 
 - `AnthropicBatchClient.fetch_results` sent the `x-api-key` header to whatever
@@ -25,6 +55,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   scalars yields to a later object.
 - `react_loop` tools with a nullable parameter (list-valued JSON Schema `type`,
   such as `["string", "null"]`) no longer fail every call with a `TypeError`.
+- `react_loop` argument checks raised `AttributeError` on a boolean property
+  subschema (`"properties": {"x": true}`) and `TypeError` on a dict-valued
+  `type`. Tier A now leaves those to the full validator or its fail-closed
+  path, and returns an error string instead of raising.
+- A `Kit` with a `rate_limiter` did not pace `stream_consensus` or
+  `stream_react_loop`. Both now take one token per call, like every other
+  pattern.
+- `AnthropicBatchClient` HTTP error messages now pass through credential
+  redaction, and its `base_url` and `results_url` checks reject a bare `http`
+  or `https` with no host.
 - A pattern that failed after billed LLM calls could report zero cost, so
   `Kit.usage` undercounted. `ProviderError`, `RateLimitError`, `PermanentError`,
   `ConsensusFailedError` and other `ExecutionKitError`s raised from a pattern or
@@ -90,22 +130,6 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   child that key and silently bill the API account instead of the subscription,
   failing outright when the key is unfunded. Pass `env=` to restore API-key
   auth deliberately. See ADR-016.
-- Instrument the checked-call trace events with schema-v2 payloads and add a
-  telemetry collector (`executionkit/telemetry.py`). `llm_call_start` /
-  `llm_call_end` / `llm_call_error` now carry `schema_version`, a `call_id`
-  correlating every physical attempt of one logical call, per-attempt
-  `attempt_id`s, ISO-8601 dispatch timestamps and `duration_ms`, the requested
-  *and* provider-served model names, `attempts`/`retry_count`, an explicit
-  `budget_exhausted` flag separating budget refusals from provider failures,
-  and `usage_reported` with `None` (never fabricated `0`) token counts when a
-  provider returns no usage — streaming calls included. The new
-  `TraceCollector` callback joins those events into per-call `CallRecord`s and
-  renders a portable, JSON-safe `summary()`; per-call usage comes from each
-  end event's own token keys, never from the cumulative `cost` tracker
-  snapshot, and cost is computed only from caller-supplied rates over calls
-  whose providers reported usage. Payloads are additive over the original
-  keys, and the budget-check → `reserve_call()` no-await critical section is
-  unchanged.
 
 ### Changed
 

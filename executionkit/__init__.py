@@ -79,7 +79,7 @@ from executionkit.workflow import Step, Workflow, WorkflowCheckpoint, WorkflowRe
 if TYPE_CHECKING:
     from collections.abc import Coroutine, Sequence
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "DEFAULT_RETRY",
@@ -251,7 +251,7 @@ def __getattr__(name: str) -> Any:
     if name in _DEPRECATED_BATCH_EXPORTS:
         warnings.warn(
             f"Importing {name!r} from 'executionkit' is deprecated and will be "
-            f"removed in 0.5.0; import from 'executionkit.batches' instead.",
+            f"removed in 0.6.0; import from 'executionkit.batches' instead.",
             DeprecationWarning,
             stacklevel=2,
         )
