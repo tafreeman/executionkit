@@ -86,3 +86,29 @@ def test_provider_contract_reexports_are_identical_objects() -> None:
     assert executionkit.ToolCall is protocols.ToolCall
     assert provider._redact_sensitive is redaction._redact_sensitive
     assert transport._redact_sensitive is redaction._redact_sensitive
+
+
+def test_examples_import_public_names_from_the_package_root() -> None:
+    """Examples teach the public API, so they import exported names from the root.
+
+    A reader copies an example's imports. If an example reaches into
+    ``executionkit.types`` for a name the root already exports, the reader
+    learns an internal path that can move without a deprecation.
+    """
+    import ast
+    from pathlib import Path
+
+    public = set(executionkit.__all__)
+    examples = Path(__file__).resolve().parent.parent / "examples"
+    offenders = []
+    for path in sorted(examples.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            if not node.module.startswith("executionkit."):
+                continue
+            leaked = [alias.name for alias in node.names if alias.name in public]
+            if leaked:
+                offenders.append(f"{path.name}:{node.lineno} {node.module} {leaked}")
+    assert offenders == []
