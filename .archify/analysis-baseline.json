@@ -5,13 +5,13 @@
       "id": "ARCH-94ca3f5a0230",
       "code": "architecture/boundary",
       "reason": "PEP 562 shim re-exporting the old top-level batch names (ADR-014). It ships in 0.5.0 and 0.6.0 removes it, which clears this finding.",
-      "sha256": "16c095933552164ecdcfdeadf8d5d3dd00fda990ca09fa646811ebcb7dc3ab7e"
+      "sha256": "dd5830a53007e4616ce027c2f49dca74e180e72706cf5f12447c465f8fd6b8a0"
     },
     {
       "id": "COUP-187bc40b07ac",
       "code": "coupling/internal-leak",
       "reason": "Kernel is nine sibling top-level modules, so the group has no single entry file. Users import these names from the package root.",
-      "sha256": "3c37dd3a2ce09d42d0b9a1011644531d316c52124bfb4bc14e32eefcf48ef588"
+      "sha256": "509a9be55517ce04fcaccea2b3032b1831da5f5adb2d4fe0ece7ad18eae40198"
     },
     {
       "id": "COUP-20c9dd3c62e6",
@@ -23,13 +23,13 @@
       "id": "COUP-6ad1a6f380e3",
       "code": "coupling/internal-leak",
       "reason": "engine/__init__.py is a package marker by design (docs/architecture.md); callers import engine submodules, which is the documented shape.",
-      "sha256": "9df04de28c9569887c3d16d6661c0ab6d49dc35855c315aaeb58f0ae49e08eb1"
+      "sha256": "42e9bce259a1466bc49d56cfb849f0f599f654f99334d19dde5591e487c8f0f3"
     },
     {
       "id": "COUP-72ea624b8ef8",
       "code": "coupling/internal-leak",
       "reason": "The facade imports pattern modules directly to build the package root; patterns/__init__.py re-exports the five patterns for users.",
-      "sha256": "b1f24f39f10d1bee9354ed7e9bf01bab6bfb8abddacac84fdc1e5982eb70de38"
+      "sha256": "3003ce18647ae803bffb0213fdd50032cdaebf74004fb3e79dce5aa91fa52f33"
     },
     {
       "id": "COUP-cec8fdb545a8",
@@ -41,13 +41,13 @@
       "id": "COUP-f240d2bd0eb4",
       "code": "coupling/internal-leak",
       "reason": "Providers is five sibling top-level modules, so the group has no single entry file. Users import the provider names from the package root.",
-      "sha256": "c9d95d2767f346f830957bfccf70897551b79ef648408307b756ab62cf0a34c4"
+      "sha256": "aa186b1e7fdde8aed786b07af49112a572184f740d257c8796be44d8d60e18c4"
     },
     {
       "id": "COUP-fa99274901cd",
       "code": "coupling/cycle",
       "reason": "Package-level loop made of the lazy batch shim (facade to integrations) and mcp/server.py reading executionkit.__version__. No module-scope cycle; it clears when 0.6.0 removes the shim.",
-      "sha256": "7823312e84630201e42d374428b5433797d2795f8ac87523fb0fb1b6cea4ba19"
+      "sha256": "bbab9748628fd4b21cdb6e3a198becf974ee3d38675ff52697232c7759263d7e"
     }
   ]
 }
