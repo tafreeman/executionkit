@@ -99,9 +99,8 @@ and Windows.
 python -m pip install executionkit
 ```
 
-This installs the latest release from PyPI, which is **0.4.0** (released
-2026-09-23). The `main` branch on GitHub can be ahead of that release. See
-[Project status](#project-status).
+This installs the latest release from PyPI. The `main` branch on GitHub can
+be ahead of that release. See [Project status](#project-status).
 
 Check the install:
 
@@ -345,11 +344,14 @@ the standard library's `urllib`.
 - **Streaming streams one model call.** `Kit.stream_consensus()` and
   `Kit.stream_react_loop()` stream a single call. They do not run voting or
   tools.
-- **Several failures at once raise an `ExceptionGroup`.** `consensus()`,
-  `map_reduce()`, and `Workflow` run calls at the same time. If exactly one
-  fails, you get that error (for example `BudgetExhaustedError`). If two or
-  more fail together, such as several samples hitting the budget at once, you
-  get a Python `ExceptionGroup` holding each error. Catch it with `except*`:
+- **Several failures at once can raise an `ExceptionGroup`.** `consensus()`,
+  `map_reduce()`, and `Workflow` run calls at the same time. If any of them
+  runs out of budget, you get a `BudgetExhaustedError`, with the full group as
+  its `__cause__`. If they all fail with the same kind of error, you get that
+  error. Only failures of different kinds, with no budget error among them,
+  come as a Python `ExceptionGroup` holding each error. Release 0.4.0 raised
+  a group whenever two or more failed together, so if you support it, catch
+  with `except*`:
 
   ```python
   try:
@@ -360,7 +362,7 @@ the standard library's `urllib`.
 
 ## Project status
 
-- Version on PyPI: **0.4.0**, released 2026-09-23. Development status is
+- Version on PyPI: **0.5.0**, released 2026-12-18. Development status is
   Alpha, so the API may still change between minor versions.
 - `main` may have changes that are not released yet. They are listed under
   "Unreleased" in [CHANGELOG.md](CHANGELOG.md). The

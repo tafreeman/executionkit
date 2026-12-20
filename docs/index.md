@@ -14,8 +14,8 @@ The base package supports Python 3.11 through 3.13 and has no required
 third-party runtime dependencies.
 
 !!! note "Release status"
-    `pip install executionkit` installs **0.4.0** (2026-09-23). This site is
-    built from `main`, so it can describe changes that are not on PyPI yet.
+    `pip install executionkit` installs the latest release from PyPI. This site
+    is built from `main`, so it can describe changes that are not on PyPI yet.
     Those changes are listed under "Unreleased" in
     [CHANGELOG.md](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md).
 
