@@ -16,6 +16,11 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
+# Read-only by default. A job that needs more grants it in its own
+# permissions block.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: "Python ${{ matrix.python-version }} on ${{ matrix.os }}"
