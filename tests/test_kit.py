@@ -17,6 +17,8 @@ from executionkit.types import PatternResult, TokenUsage, Tool
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from tests.conftest import FakeClock
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -573,9 +575,11 @@ async def test_kit_rate_limiter_none_leaves_behaviour_unchanged() -> None:
     assert kit.usage.llm_calls == 5
 
 
-async def test_kit_rate_limiter_token_acquired_without_hanging() -> None:
-    """A real TokenBucket paces dispatch but, with a high rate, never blocks."""
-    bucket = TokenBucket(rate=_FAST_RATE, capacity=_BURST_CAPACITY)
+async def test_kit_rate_limiter_dispatch_spends_one_token(
+    fake_clock: FakeClock,
+) -> None:
+    """One dispatch takes one token, however many LLM calls the pattern makes."""
+    bucket = TokenBucket(rate=1.0, capacity=2.0)
     p = MockProvider(responses=["the answer"] * 5)
     kit = Kit(p, rate_limiter=bucket)
 
@@ -583,8 +587,10 @@ async def test_kit_rate_limiter_token_acquired_without_hanging() -> None:
 
     assert result.value == "the answer"
     assert kit.usage.llm_calls == 5
-    # One dispatch consumed exactly one token from the bucket.
-    assert bucket._tokens == pytest.approx(_BURST_CAPACITY - 1.0, abs=1e-3)
+    await bucket.acquire()
+    assert fake_clock.sleeps == []  # the second token was still there
+    await bucket.acquire()
+    assert fake_clock.sleeps == [1.0]  # and there was no third
 
 
 async def test_kit_rate_limiter_acquire_invoked_per_dispatch() -> None:

@@ -1,90 +1,140 @@
 """Tests for the TokenBucket adaptive rate-limit strategy (Item D).
 
-Looping ``acquire()`` paths use a deterministic fake clock (``asyncio.sleep``
-advances virtual time) so the Retry-After guarantee is verified for any
-rate/capacity rather than relying on coincidental parameter choices.
+The limiter is tested by what a caller sees: how many ``acquire()`` calls get
+through in a window of time. The ``fake_clock`` fixture runs it on virtual
+time, so the counts are exact.
 """
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
-from executionkit.engine import rate_bucket as rate_bucket_module
 from executionkit.engine import retry as retry_module
 from executionkit.engine.rate_bucket import TokenBucket
 from executionkit.engine.retry import RetryConfig, with_retry
 from executionkit.provider import ProviderError, RateLimitError
 
+if TYPE_CHECKING:
+    from tests.conftest import FakeClock
 
-class _FakeClock:
-    """Deterministic monotonic clock; ``sleep`` advances virtual time."""
-
-    def __init__(self, start: float = 1000.0) -> None:
-        self.now = start
-        self.sleeps: list[float] = []
-
-    def monotonic(self) -> float:
-        return self.now
-
-    async def sleep(self, seconds: float) -> None:
-        self.sleeps.append(seconds)
-        self.now += seconds
+# Powers of two, so refill arithmetic on the fake clock has no rounding error.
+_RATE = 4.0
+_CAPACITY = 8.0
+_BURST = int(_CAPACITY)
 
 
-def _install_fake_clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
-    clock = _FakeClock()
-    monkeypatch.setattr(rate_bucket_module.time, "monotonic", clock.monotonic)
-    monkeypatch.setattr(rate_bucket_module.asyncio, "sleep", clock.sleep)
-    return clock
+async def _admitted_within(bucket: TokenBucket, clock: FakeClock, window: float) -> int:
+    """Count the ``acquire()`` calls that complete in the next *window* seconds."""
+    deadline = clock.now + window
+    # A limiter that never waits never moves the clock, so bound the loop.
+    ceiling = int(bucket.capacity + window * bucket.rate) * 2 + 10
+    for admitted in range(ceiling):
+        await bucket.acquire()
+        if clock.now > deadline:
+            return admitted
+    return ceiling
+
+
+async def _exhaust(bucket: TokenBucket, calls: int = _BURST) -> None:
+    for _ in range(calls):
+        await bucket.acquire()
 
 
 # ---------------------------------------------------------------------------
-# acquire / refill / drain
+# refill: calls admitted per window of time
 # ---------------------------------------------------------------------------
 
 
-async def test_acquire_immediate_when_full(monkeypatch: pytest.MonkeyPatch) -> None:
-    sleeps: list[float] = []
-
-    async def _fake_sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-
-    monkeypatch.setattr(rate_bucket_module.asyncio, "sleep", _fake_sleep)
-    bucket = TokenBucket(rate=10.0, capacity=10.0)
-    await bucket.acquire()
-    assert sleeps == []  # a full bucket never blocks
-
-
-async def test_acquire_waits_when_drained(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = _install_fake_clock(monkeypatch)
-    bucket = TokenBucket(rate=10.0, capacity=10.0)
-    bucket.drain(1.0)  # empties tokens and arms a 1s penalty
-    await bucket.acquire()
-    assert clock.sleeps  # had to wait at least once
-
-
-def test_drain_reduces_tokens_by_rate_times_seconds() -> None:
-    bucket = TokenBucket(rate=10.0, capacity=100.0)
-    before = bucket._tokens
-    bucket.drain(2.0)
-    assert before - bucket._tokens == pytest.approx(20.0)
-
-
-def test_drain_floors_at_zero() -> None:
-    bucket = TokenBucket(rate=10.0, capacity=10.0)
-    bucket.drain(100.0)  # would remove 1000 tokens
-    assert bucket._tokens == 0.0
-
-
-async def test_acquire_after_drain_waits_at_least_retry_after_seconds(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_full_bucket_admits_exactly_the_burst_at_once(
+    fake_clock: FakeClock,
 ) -> None:
-    clock = _install_fake_clock(monkeypatch)
-    bucket = TokenBucket(rate=10.0, capacity=10.0)
-    retry_after = 5.0
-    bucket.drain(retry_after)
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    assert await _admitted_within(bucket, fake_clock, 0.0) == _BURST
+
+
+async def test_sustained_calls_are_limited_to_rate(fake_clock: FakeClock) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    window = 10.0
+    expected = _BURST + int(_RATE * window)
+    assert await _admitted_within(bucket, fake_clock, window) == expected
+
+
+async def test_idle_time_refills_at_rate(fake_clock: FakeClock) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    await _exhaust(bucket)
+    fake_clock.now += 1.0
+    assert await _admitted_within(bucket, fake_clock, 0.0) == int(_RATE)
+
+
+async def test_long_idle_refills_no_further_than_capacity(
+    fake_clock: FakeClock,
+) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    await _exhaust(bucket)
+    fake_clock.now += 100.0
+    assert await _admitted_within(bucket, fake_clock, 0.0) == _BURST
+
+
+async def test_empty_bucket_waits_only_for_the_missing_fraction(
+    fake_clock: FakeClock,
+) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    await _exhaust(bucket)
+    fake_clock.now += 0.125  # half a token at 4 per second
+    started = fake_clock.now
     await bucket.acquire()
-    assert sum(clock.sleeps) >= retry_after
+    assert fake_clock.now - started == 0.125
+
+
+# ---------------------------------------------------------------------------
+# drain: Retry-After penalty
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("retry_after", [0.5, 5.0])
+async def test_drain_admits_nothing_before_retry_after(
+    fake_clock: FakeClock, retry_after: float
+) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    bucket.drain(retry_after)
+    assert await _admitted_within(bucket, fake_clock, retry_after - 0.125) == 0
+
+
+async def test_shorter_drain_does_not_cut_a_longer_penalty_short(
+    fake_clock: FakeClock,
+) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    bucket.drain(5.0)
+    bucket.drain(1.0)
+    assert await _admitted_within(bucket, fake_clock, 4.875) == 0
+
+
+async def test_drain_removes_the_tokens_the_cooldown_would_refill(
+    fake_clock: FakeClock,
+) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    await _exhaust(bucket, 4)  # four tokens left
+    bucket.drain(1.0)
+    assert await _admitted_within(bucket, fake_clock, 1.0) == 4
+
+
+async def test_drain_larger_than_the_balance_leaves_no_debt(
+    fake_clock: FakeClock,
+) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    await _exhaust(bucket)
+    bucket.drain(10.0)
+    assert await _admitted_within(bucket, fake_clock, 10.0) == _BURST
+
+
+async def test_drain_does_not_credit_time_before_it(fake_clock: FakeClock) -> None:
+    bucket = TokenBucket(rate=_RATE, capacity=_CAPACITY)
+    await _exhaust(bucket)
+    fake_clock.now += 1.0
+    bucket.drain(1.0)
+    assert await _admitted_within(bucket, fake_clock, 1.0) == int(_RATE)
 
 
 # ---------------------------------------------------------------------------
