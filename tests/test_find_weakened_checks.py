@@ -119,6 +119,11 @@ def test_lowered_or_removed_floors_are_flagged(
             '[tool.pytest.ini_options]\naddopts = "-q --cov-fail-under=0"',
             True,
         ),
+        (
+            '[tool.pytest.ini_options]\naddopts = "-q"',
+            "[tool.pytest.ini_options]\naddopts = \"-q -m 'not slow'\"",
+            True,
+        ),
         ("[tool.bandit]", '[tool.bandit]\nskips = ["B101"]', True),
         # This list limits the tool to its entries, so starting or shortening it counts.
         ("[tool.bandit]", '[tool.bandit]\ntests = ["B102"]', True),

@@ -159,7 +159,9 @@ def _adds_exemption(path: tuple[str, ...], value: Any) -> bool:
         or (
             path[-1] == "addopts"
             and bool(
-                re.search(r"--(ignore|deselect|no-cov|cov-fail-under)", str(value))
+                re.search(
+                    r"--(ignore|deselect|no-cov|cov-fail-under)|(^|\s)-[km]", str(value)
+                )
             )
         )
     )
