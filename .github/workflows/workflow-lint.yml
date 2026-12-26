@@ -1,0 +1,83 @@
+name: Workflow lint
+
+# actionlint finds broken workflow syntax, expressions and shell; zizmor finds
+# insecure patterns such as unpinned actions or broad tokens.
+#
+# This starts on every PR and skips the linters when no workflow changed. A
+# `paths:` filter would be simpler, but a filtered workflow can never be a
+# required check: PRs outside the filter would wait for it forever.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Findings only warn before this UTC date. From this date they fail the job.
+  BLOCK_FROM: "2027-01-11"
+
+jobs:
+  lint:
+    name: workflow lint (actionlint, zizmor)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The PR merge commit and its parents: HEAD^1 is the base branch.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check whether a workflow changed
+        id: changed
+        run: |
+          files=$(git diff --name-only HEAD^1 HEAD -- .github/workflows .github/actions)
+          echo "${files:-No workflow changed.}"
+          if [ -n "${files}" ]; then echo "workflows=true" >> "${GITHUB_OUTPUT}"; fi
+
+      - name: Install uv
+        if: steps.changed.outputs.workflows == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.13"
+
+      # Checked against the SHA-256 in the release's checksums file.
+      - name: actionlint
+        id: actionlint
+        if: steps.changed.outputs.workflows == 'true'
+        continue-on-error: true
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum --check --strict
+          tar -xzf "${RUNNER_TEMP}/actionlint.tar.gz" -C "${RUNNER_TEMP}" actionlint
+          "${RUNNER_TEMP}/actionlint" -color
+
+      - name: zizmor
+        id: zizmor
+        if: steps.changed.outputs.workflows == 'true'
+        continue-on-error: true
+        env:
+          # Lets zizmor check action pins against GitHub's advisory database.
+          GH_TOKEN: ${{ github.token }}
+        run: uvx zizmor==1.33.1 --color=always .github/workflows
+
+      - name: Report or block
+        if: steps.changed.outputs.workflows == 'true'
+        env:
+          ACTIONLINT: ${{ steps.actionlint.outcome }}
+          ZIZMOR: ${{ steps.zizmor.outcome }}
+        run: |
+          echo "actionlint: ${ACTIONLINT}, zizmor: ${ZIZMOR}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          if [ "${ACTIONLINT}" = success ] && [ "${ZIZMOR}" = success ]; then exit 0; fi
+          if [[ "$(date -u +%F)" < "${BLOCK_FROM}" ]]; then
+            echo "::warning::Workflow lint found problems (actionlint: ${ACTIONLINT}, zizmor: ${ZIZMOR}). See the step logs. This blocks from ${BLOCK_FROM}."
+            exit 0
+          fi
+          echo "::error::Workflow lint found problems (actionlint: ${ACTIONLINT}, zizmor: ${ZIZMOR}). See the step logs."
+          exit 1
