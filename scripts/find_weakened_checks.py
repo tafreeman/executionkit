@@ -246,7 +246,7 @@ def _skip_identity(marker: ast.Attribute, calls: Mapping[int, ast.Call]) -> str:
     if call is None:
         return ast.unparse(marker)
     arguments = [ast.unparse(argument) for argument in call.args]
-    arguments += [ast.unparse(k.value) for k in call.keywords if k.arg != "reason"]
+    arguments += [ast.unparse(k) for k in call.keywords if k.arg != "reason"]
     return f"{ast.unparse(marker)}({', '.join(arguments)})"
 
 
