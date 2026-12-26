@@ -49,6 +49,9 @@ coverage.json
 coverage.xml
 test-results.xml
 
+# mutmut working copy and results
+mutants/
+
 # MkDocs build output
 site/
 

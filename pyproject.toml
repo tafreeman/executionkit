@@ -104,6 +104,18 @@ exclude_lines = [
     "raise NotImplementedError",
 ]
 
+[tool.mutmut]
+source_paths = ["executionkit"]
+only_mutate = ["executionkit/engine/rate_bucket.py"]
+# One test file cannot meet the package-wide coverage floor.
+pytest_add_cli_args = ["--no-cov"]
+pytest_add_cli_args_test_selection = ["tests/engine/test_rate_bucket.py"]
+
+# Percentage of mutants the tests must catch in each module. Only raise these;
+# the monthly job opens an issue with the new value when a module beats its floor.
+[tool.mutation-floors]
+"executionkit.engine.rate_bucket" = 94.1
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "S", "B", "A", "C4", "SIM", "TCH", "RUF"]
 
