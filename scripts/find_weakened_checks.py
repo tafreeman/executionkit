@@ -226,7 +226,7 @@ def _markers(path: str, text: str) -> Iterator[tuple[str, str, str, int]]:
                     f"{scopes.get(id(node), 'test')} {_skip_identity(node, calls)}"
                 )
                 yield "Test skip added", identity, line, node.lineno
-    aliases = _skip_aliases(tree)
+    aliases = _skip_names(tree)
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Name)
@@ -236,7 +236,7 @@ def _markers(path: str, text: str) -> Iterator[tuple[str, str, str, int]]:
             line = lines[node.lineno - 1].strip()
             yield (
                 "Test skip added",
-                f"{scopes.get(id(node), 'test')} {node.id}",
+                f"{scopes.get(id(node), 'test')} {_skip_identity(node, calls)}",
                 line,
                 node.lineno,
             )
@@ -248,9 +248,16 @@ def _markers(path: str, text: str) -> Iterator[tuple[str, str, str, int]]:
             yield "Exemption added", token.string, token.line.strip(), token.start[0]
 
 
-def _skip_aliases(tree: ast.Module) -> set[str]:
-    """Names the module gives to a skip, as in ``slow = pytest.mark.skipif(...)``."""
-    return {
+def _skip_names(tree: ast.Module) -> set[str]:
+    """Skips a module uses by a bare name: assigned to it, or imported as it."""
+    imported = {
+        name.asname or name.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module in {"pytest", "unittest"}
+        for name in node.names
+        if name.name in SKIP_NAMES
+    }
+    return imported | {
         target.id
         for node in tree.body
         if isinstance(node, ast.Assign)
@@ -278,7 +285,7 @@ def _wide_scopes(tree: ast.Module) -> dict[int, str]:
     return scopes
 
 
-def _skip_identity(marker: ast.Attribute, calls: Mapping[int, ast.Call]) -> str:
+def _skip_identity(marker: ast.expr, calls: Mapping[int, ast.Call]) -> str:
     """The skip and its arguments, without the free-text ``reason``."""
     call = calls.get(id(marker))
     if call is None:

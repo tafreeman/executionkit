@@ -221,6 +221,13 @@ def test_using_an_existing_skip_marker_on_another_test_is_flagged() -> None:
     assert checks.find_weakenings(after, before) == []
 
 
+def test_a_skip_imported_by_name_is_flagged() -> None:
+    source = "from unittest import skip as off\n{}def test_a() -> None: ...\n"
+    before = {"tests/test_a.py": source.format("")}
+    after = {"tests/test_a.py": source.format("@off('later')\n")}
+    assert len(checks.find_weakenings(before, after)) == 1
+
+
 def test_moving_an_existing_skip_to_the_whole_module_is_flagged() -> None:
     skip = "pytest.mark.skipif(True, reason='x')"
     tests = "def test_a() -> None: ...\ndef test_b() -> None: ...\n"
