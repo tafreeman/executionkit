@@ -1,0 +1,83 @@
+name: Weakened checks
+
+# Labels a PR that lowers a floor, skips a test, adds an exemption or edits a
+# workflow or other check configuration, and asks for a one-line reason in the
+# description. `edited` is listed so that adding the reason re-runs this.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # A missing reason only warns before this UTC date. From this date it fails the job.
+  BLOCK_FROM: "2027-01-11"
+  LABEL: weakens-check
+
+jobs:
+  weakened-checks:
+    name: weakened checks need a reason
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write  # add the label and the comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # The PR merge commit and its parents: HEAD^1 is the base branch.
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Runs the base branch's copy, so a PR cannot hide a change by editing the
+      # script. The PR's own copy is used only where the base has none yet.
+      - name: Find weakened checks
+        id: find
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          script="${RUNNER_TEMP}/find_weakened_checks.py"
+          if git cat-file -e HEAD^1:scripts/find_weakened_checks.py; then
+            git show HEAD^1:scripts/find_weakened_checks.py > "${script}"
+          else
+            cp scripts/find_weakened_checks.py "${script}"
+          fi
+          python3 "${script}" HEAD^1 HEAD --report "${RUNNER_TEMP}/report.md" --output "${GITHUB_OUTPUT}"
+          cat "${RUNNER_TEMP}/report.md" >> "${GITHUB_STEP_SUMMARY}"
+
+      # Forks and Dependabot get a read-only token, so they get the summary only.
+      - name: Label and comment
+        if: >-
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          WEAKENED: ${{ steps.find.outputs.weakened }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'weakens-check') }}
+        run: |
+          if [ "${WEAKENED}" = true ]; then
+            # The REST endpoint creates the label the first time it is used.
+            gh api --silent "repos/${GH_REPO}/issues/${NUMBER}/labels" -f "labels[]=${LABEL}"
+          elif [ "${LABELED}" = true ]; then
+            gh api --silent -X DELETE "repos/${GH_REPO}/issues/${NUMBER}/labels/${LABEL}"
+          else
+            exit 0
+          fi
+          gh pr comment "${NUMBER}" --edit-last --create-if-none --body-file "${RUNNER_TEMP}/report.md"
+
+      - name: Require a reason
+        if: steps.find.outputs.weakened == 'true' && steps.find.outputs.reason == 'false'
+        run: |
+          message="This PR may weaken a check. Add a 'Weakened check: ...' line to its description."
+          if [[ "$(date -u +%F)" < "${BLOCK_FROM}" ]]; then
+            echo "::warning::${message} This blocks from ${BLOCK_FROM}."
+            exit 0
+          fi
+          echo "::error::${message}"
+          exit 1
