@@ -167,10 +167,11 @@ def _adds_exemption(path: tuple[str, ...], value: Any) -> bool:
 
 def _drops_check(path: tuple[str, ...], value: Any) -> bool:
     """A lint rule left ``select``, or a strictness flag is no longer true."""
-    return path[-1] in {"select", "extend-select"} or (
-        value is True
-        and ("overrides" not in path or bool(_STRICT_KEY.search(path[-1])))
-    )
+    if path[-1] in {"select", "extend-select"}:
+        return True
+    if value is not True or _EXEMPT_KEY.search(path[-1]):
+        return False
+    return "overrides" not in path or bool(_STRICT_KEY.search(path[-1]))
 
 
 def _python_findings(
@@ -223,12 +224,41 @@ def _markers(path: str, text: str) -> Iterator[tuple[str, str, str, int]]:
                     f"{scopes.get(id(node), 'test')} {_skip_identity(node, calls)}"
                 )
                 yield "Test skip added", identity, line, node.lineno
+    aliases = _skip_aliases(tree)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Name)
+            and node.id in aliases
+            and isinstance(node.ctx, ast.Load)
+        ):
+            line = lines[node.lineno - 1].strip()
+            yield (
+                "Test skip added",
+                f"{scopes.get(id(node), 'test')} {node.id}",
+                line,
+                node.lineno,
+            )
     for token in tokens:
         if token.type == tokenize.COMMENT and (
             _EXEMPT_COMMENT.search(token.string)
             or (in_package and _PACKAGE_EXEMPT_COMMENT.search(token.string))
         ):
             yield "Exemption added", token.string, token.line.strip(), token.start[0]
+
+
+def _skip_aliases(tree: ast.Module) -> set[str]:
+    """Names the module gives to a skip, as in ``slow = pytest.mark.skipif(...)``."""
+    return {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(n, ast.Attribute) and n.attr in SKIP_NAMES
+            for n in ast.walk(node.value)
+        )
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
 
 
 def _wide_scopes(tree: ast.Module) -> dict[int, str]:

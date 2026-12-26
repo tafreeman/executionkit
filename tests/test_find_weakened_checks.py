@@ -143,6 +143,7 @@ def test_lowered_or_removed_floors_are_flagged(
             "[tool.mypy]",
             False,
         ),
+        ("[tool.mypy]\nignore_missing_imports = true", "[tool.mypy]", False),
         ('[project]\nversion = "1"', '[project]\nversion = "2"', False),
     ],
 )
@@ -199,6 +200,20 @@ def test_a_skip_argument_that_changes_name_only_is_flagged() -> None:
     before = {"tests/test_a.py": source("condition")}
     after = {"tests/test_a.py": source("run")}
     assert len(checks.find_weakenings(before, after)) == 1
+
+
+def test_using_an_existing_skip_marker_on_another_test_is_flagged() -> None:
+    def source(second: str) -> str:
+        return (
+            "needs_git = pytest.mark.skipif(True, reason='x')\n"
+            "@needs_git\ndef test_a() -> None: ...\n"
+            f"{second}def test_b() -> None: ...\n"
+        )
+
+    before = {"tests/test_a.py": source("")}
+    after = {"tests/test_a.py": source("@needs_git\n")}
+    assert len(checks.find_weakenings(before, after)) == 1
+    assert checks.find_weakenings(after, before) == []
 
 
 def test_moving_an_existing_skip_to_the_whole_module_is_flagged() -> None:
