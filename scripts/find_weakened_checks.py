@@ -37,6 +37,8 @@ CHECK_CONFIG = frozenset(
     }
 )
 TOOLS = frozenset({"bandit", "coverage", "mypy", "pytest", "ruff"})
+#: Lists that limit a tool to their entries, so starting one means less is checked.
+ONLY_KEYS = frozenset({"include", "tests"})
 SKIP_NAMES = frozenset(
     {
         "expectedFailure",
@@ -128,11 +130,14 @@ def _project_findings(before: str, after: str) -> Iterator[str]:
             elif current < value:
                 yield f"Floor lowered: `{_name(path)}` goes from {value} to {current}"
     # Any new entry in a mypy override counts, whether the setting or the module is new.
+    old_paths, new_paths = {path for path, _ in old}, {path for path, _ in new}
     for path, value in (Counter(new) - Counter(old)).elements():
-        if path[1] in TOOLS and _adds_exemption(path, value):
+        limits = path[-1] in ONLY_KEYS and path not in old_paths
+        if path[1] in TOOLS and (limits or _adds_exemption(path, value)):
             yield f"Exemption added in pyproject.toml: `{_name(path)}` gains `{value}`"
     for path, value in (Counter(old) - Counter(new)).elements():
-        if path[1] in TOOLS and _drops_check(path, value):
+        limits = path[-1] in ONLY_KEYS and path in new_paths
+        if path[1] in TOOLS and (limits or _drops_check(path, value)):
             yield f"Check removed in pyproject.toml: `{_name(path)}` loses `{value}`"
 
 
@@ -163,7 +168,8 @@ def _adds_exemption(path: tuple[str, ...], value: Any) -> bool:
 def _drops_check(path: tuple[str, ...], value: Any) -> bool:
     """A lint rule left ``select``, or a strictness flag is no longer true."""
     return path[-1] in {"select", "extend-select"} or (
-        value is True and "overrides" not in path
+        value is True
+        and ("overrides" not in path or bool(_STRICT_KEY.search(path[-1])))
     )
 
 

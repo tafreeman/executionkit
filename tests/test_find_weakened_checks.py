@@ -120,6 +120,29 @@ def test_lowered_or_removed_floors_are_flagged(
             True,
         ),
         ("[tool.bandit]", '[tool.bandit]\nskips = ["B101"]', True),
+        # This list limits the tool to its entries, so starting or shortening it counts.
+        ("[tool.bandit]", '[tool.bandit]\ntests = ["B102"]', True),
+        (
+            '[tool.bandit]\ntests = ["B102", "B103"]',
+            '[tool.bandit]\ntests = ["B102"]',
+            True,
+        ),
+        (
+            '[tool.bandit]\ntests = ["B102"]',
+            '[tool.bandit]\ntests = ["B102", "B103"]',
+            False,
+        ),
+        ('[tool.bandit]\ntests = ["B102"]', "[tool.bandit]", False),
+        (
+            '[[tool.mypy.overrides]]\nmodule = "a.*"\nwarn_unreachable = true',
+            "[tool.mypy]",
+            True,
+        ),
+        (
+            '[[tool.mypy.overrides]]\nmodule = "a.*"\nignore_errors = true',
+            "[tool.mypy]",
+            False,
+        ),
         ('[project]\nversion = "1"', '[project]\nversion = "2"', False),
     ],
 )
