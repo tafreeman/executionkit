@@ -71,10 +71,76 @@ jobs:
       - name: Install build tools
         run: pip install build
 
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          python-version: "3.11"
+          # A release never reads a cache another run wrote.
+          enable-cache: false
+
+      # `cyclonedx-py environment` lists the job's own tools (build, pip,
+      # cyclonedx-bom), not this package, so list the package's requirements.
+      #
+      # The base install has none (ADR-004). A consumer can add them only
+      # through the runtime extras, so those four are resolved here and marked
+      # optional; `dev` and `docs` are contributor tools and stay out.
+      # requirements.lock pins what `dev` shares with those extras. The rest,
+      # mostly the `claude` extra, takes the version pip would pick today.
+      # `--universal` keeps Windows-only requirements in the list.
+      #
+      # The version is dynamic in pyproject.toml, which cyclonedx-py leaves out.
+      # Working files go in RUNNER_TEMP: the sdist includes whatever is untracked.
       - name: Generate SBOM
         run: |
-          pip install cyclonedx-bom
-          cyclonedx-py environment --of JSON --output-file sbom.json
+          uv pip compile pyproject.toml --universal --quiet \
+            --extra httpx --extra jsonschema --extra claude --extra otel \
+            --constraints requirements.lock --output-file "${RUNNER_TEMP}/requirements.txt"
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements "${RUNNER_TEMP}/requirements.txt" \
+            --pyproject pyproject.toml --mc-type library \
+            --of JSON --output-file "${RUNNER_TEMP}/sbom.json"
+          version=$(python -c 'import executionkit; print(executionkit.__version__)')
+          jq --arg version "${version}" \
+            '.metadata.component.version = $version | .components[].scope = "optional"' \
+            "${RUNNER_TEMP}/sbom.json" > sbom.json
+
+      # The old SBOM described the wrong software and nothing failed, so check
+      # that this one names the package and every runtime extra's requirements.
+      - name: Verify the SBOM describes this package
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          import sys
+          import tomllib
+
+
+          def normalize(name):
+              return re.sub(r"[-_.]+", "-", name).lower()
+
+
+          with open("pyproject.toml", "rb") as handle:
+              project = tomllib.load(handle)["project"]
+          with open("sbom.json", encoding="utf-8") as handle:
+              bom = json.load(handle)
+
+          root = bom["metadata"].get("component") or {}
+          listed = {normalize(part["name"]) for part in bom.get("components", [])}
+          extras = project["optional-dependencies"]
+          runtime = [*project["dependencies"]]
+          for extra, requirements in extras.items():
+              if extra not in {"dev", "docs"}:
+                  runtime += requirements
+          expected = {normalize(re.match(r"[\w.-]+", item)[0]) for item in runtime}
+          tools = {"build", "cyclonedx-bom", "hatchling", "mypy", "pip", "pytest", "ruff"}
+
+          problems = []
+          if root.get("name") != project["name"] or not root.get("version"):
+              problems.append(f"root is {root.get('name')!r} {root.get('version')!r}")
+          problems += [f"missing requirement {name!r}" for name in sorted(expected - listed)]
+          problems += [f"lists the build tool {name!r}" for name in sorted(tools & listed)]
+          if problems:
+              sys.exit("SBOM does not describe this package:\n  " + "\n  ".join(problems))
+          print(f"SBOM OK: {root['name']} {root['version']}, {len(listed)} components")
+          PY
 
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
