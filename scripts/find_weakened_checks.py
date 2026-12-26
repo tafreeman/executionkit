@@ -24,8 +24,19 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
 WORKFLOW_DIRS = (".github/workflows/", ".github/actions/")
+#: Files whose every edit is reported. The tool-named ones win over pyproject.toml.
 CHECK_CONFIG = frozenset(
     {
+        ".bandit",
+        ".coveragerc",
+        ".mypy.ini",
+        ".pytest.ini",
+        ".ruff.toml",
+        "mypy.ini",
+        "pytest.ini",
+        "ruff.toml",
+        "setup.cfg",
+        "tox.ini",
         ".archify/analysis-baseline.json",
         ".archify/analysis.config.json",
         ".gitleaks.toml",

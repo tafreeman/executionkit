@@ -316,7 +316,12 @@ def test_workflow_edits_are_flagged_but_action_version_bumps_are_not() -> None:
 
 @pytest.mark.parametrize(
     "path",
-    [".gitleaks.toml", ".pre-commit-config.yaml", "scripts/check_lock_parity.py"],
+    [
+        ".gitleaks.toml",
+        "pytest.ini",
+        ".pre-commit-config.yaml",
+        "scripts/check_lock_parity.py",
+    ],
 )
 def test_edits_to_other_check_configuration_are_flagged(path: str) -> None:
     assert len(checks.find_weakenings({path: "a"}, {path: "b"})) == 1
