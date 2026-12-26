@@ -136,6 +136,11 @@ A pull request should explain:
 
 Avoid mixing unrelated cleanup into the same pull request.
 
+Add a line that starts with `Weakened check:` and states the reason when the
+change lowers a floor, skips a test, adds an exemption such as `# noqa`, or edits
+a workflow or other check configuration. CI identifies these pull requests and
+applies the `weakens-check` label.
+
 ## Security
 
 Read the [security policy](https://github.com/tafreeman/executionkit/blob/main/SECURITY.md)
