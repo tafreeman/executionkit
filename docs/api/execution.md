@@ -20,6 +20,7 @@ RetryConfig(
     base_delay=1.0,
     max_delay=60.0,
     exponential_base=2.0,
+    max_retry_after=300.0,
 )
 ```
 
@@ -88,6 +89,14 @@ but it is not thread-safe, because its counters are plain integers with no lock.
 plain function and an async function both work.
 
 ::: executionkit.observability.emit_trace
+
+`TraceCollector` is a ready-made callback that joins the `llm_call_*` events into
+one `CallRecord` per logical call. Both are new in 0.5.0. For an example, see
+[Execution controls](../guides/execution-controls.md#summarize-the-calls).
+
+::: executionkit.telemetry.TraceCollector
+
+::: executionkit.telemetry.CallRecord
 
 The lower-level OpenTelemetry helpers live in `executionkit.observability` and are
 not exported from the package root.

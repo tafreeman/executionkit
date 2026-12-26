@@ -4,8 +4,8 @@
 
 | Version | Security fixes |
 |---|---|
-| 0.4.x | Yes |
-| 0.3.x and earlier | No |
+| 0.5.x | Yes |
+| 0.4.x and earlier | No |
 
 Upgrade to the newest release before you report a defect, because it may
 already be fixed there.
@@ -120,6 +120,8 @@ optional extras and development tools still need normal vulnerability
 management.
 
 Repository checks include Bandit, `pip-audit` against `requirements.lock`,
-CodeQL, Dependabot updates, private-key and secret scanning in pre-commit
-hooks, and PyPI trusted publishing for releases. These checks reduce risk, but
-they do not prove that the package is free of vulnerabilities.
+CodeQL, Dependabot updates, Gitleaks secret scanning in CI and in pre-commit
+hooks, private-key detection in pre-commit hooks, actionlint and zizmor on
+workflow changes, and PyPI trusted publishing for releases. Until 2027-01-11,
+actionlint and zizmor findings only warn. These checks reduce risk, but they do
+not prove that the package is free of vulnerabilities.

@@ -78,6 +78,9 @@ controls have no equivalent:
 | `max_tokens` | Warns; the harness bounds by turns and spend | `max_budget_usd` |
 | `tools` | Raises `PermanentError` | `Provider` for `react_loop()` |
 
+Every built-in pattern passes both `temperature` and `max_tokens`, so expect both
+warnings when you use one with this provider.
+
 Two consequences:
 
 - **`consensus()` is weaker evidence here.** Sample diversity normally comes

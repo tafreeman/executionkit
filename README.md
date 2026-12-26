@@ -45,7 +45,7 @@ where several agents hand work to each other. See
 - **LLM**: large language model, such as GPT or Claude.
 - **OpenAI-compatible endpoint**: any server that accepts the same
   `POST /chat/completions` request as OpenAI. Ollama, vLLM, llama.cpp, Groq,
-  Together AI, and GitHub Models all offer one.
+  and Together AI all offer one.
 - **Async**: Python code written with `async` and `await`. ExecutionKit's main
   functions are async. Each pattern also has a plain (synchronous) version.
 - **Token**: the unit LLM providers use to measure and bill text.
@@ -229,7 +229,9 @@ calls hit the budget at once.
 By default, a failed call is retried up to 3 more times (4 attempts in all),
 with a random, growing wait between tries. Rate-limit errors (HTTP 429),
 server errors (5xx), and network errors are retried. Client errors such as
-400, 401, 403, and 404 are not. Pass `retry=RetryConfig(...)` to change this.
+400, 401, 403, and 404 are not. After a 429, the wait is at least the server's
+`Retry-After` value, capped at 300 seconds (0.5.0 and later). Pass
+`retry=RetryConfig(...)` to change any of this.
 
 `RetryConfig.max_retries` changed meaning in 0.4.0:
 
@@ -278,10 +280,12 @@ defaults:
 | `timeout` | `120.0` seconds |
 
 `base_url` must start with `http://` or `https://`. Tool calling and streaming
-work only if the endpoint returns the matching OpenAI-format fields. The
+work only if the endpoint returns the matching OpenAI-format fields. Every
+request includes `temperature` and `max_tokens`, so a model that rejects either
+field, such as OpenAI's o-series, fails with `PermanentError`. The
 [provider guide](https://tafreeman.github.io/executionkit/getting-started/providers/)
-has setup for OpenAI, Ollama, vLLM, llama.cpp, GitHub Models, Together AI,
-and Groq, and shows how to write your own provider.
+has setup for OpenAI, Ollama, vLLM, llama.cpp, Together AI, Groq, and Azure
+OpenAI, and shows how to write your own provider.
 
 ## Optional extras
 
@@ -364,6 +368,10 @@ the standard library's `urllib`.
 
 - Version on PyPI: **0.5.0**, released 2026-12-18. Development status is
   Alpha, so the API may still change between minor versions.
+- Upgrading from 0.4.0: import `AnthropicBatchClient`, `consensus_batch`, and
+  `map_batch` from `executionkit.batches`. Importing them from `executionkit`
+  gives a `DeprecationWarning` in 0.5.0 and stops working in 0.6.0. The
+  [0.5.0 changelog](CHANGELOG.md#050---2026-12-18) lists the other changes.
 - `main` may have changes that are not released yet. They are listed under
   "Unreleased" in [CHANGELOG.md](CHANGELOG.md). The
   [docs site](https://tafreeman.github.io/executionkit/) is built from

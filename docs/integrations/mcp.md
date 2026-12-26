@@ -38,8 +38,11 @@ structured error that explains the missing configuration.
 
 | Tool | Inputs | Limits |
 |---|---|---|
-| `consensus` | `prompt`, optional `n`, `strategy`, `temperature` | `n` is clamped to 1 through 9. |
-| `react_loop` | `prompt`, optional `max_rounds` | Rounds are clamped to 1 through 8. Tools inside the loop are fixed. |
+| `consensus` | `prompt`, optional `n`, `strategy`, `temperature` | `n` must be 1 through 9 and defaults to 3. `temperature` must be 0 through 2. |
+| `react_loop` | `prompt`, optional `max_rounds` | `max_rounds` must be 1 through 8 and defaults to 5. Tools inside the loop are fixed. |
+
+A value outside these limits is not adjusted. The call returns a tool result with
+`isError: true` that names the allowed range.
 
 The MCP `react_loop` can use only the built-in calculator and echo tools. MCP
 callers cannot register Python functions.

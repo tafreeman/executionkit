@@ -140,7 +140,7 @@ by the callback is logged and ignored.
 
 | Exception | Cause |
 |-----------|-------|
-| `ValueError` | Default evaluator parsed a score outside `[0, 10]`. |
+| `ValueError` | A limit is out of range, your evaluator returned NaN or a score outside `[0.0, 1.0]`, or the default evaluator's reply held no number or one outside `[0, 10]`. |
 | `BudgetExhaustedError` | `max_cost` exceeded between iterations. |
 | `RateLimitError` / `ProviderError` | Bubbled from `Provider.complete` after retry exhaustion. |
 

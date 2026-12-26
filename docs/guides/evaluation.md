@@ -35,7 +35,9 @@ print(report.summary())
 assert report.passed
 ```
 
-`run` and `check` may be sync or async. The check result is interpreted as:
+`run` may be sync or async, but `check` must be a plain function. The suite does
+not await it, so an async `check` always fails its case. The check result is
+interpreted as:
 
 | Return value | Outcome |
 |---|---|

@@ -149,7 +149,8 @@ The concrete `Provider`:
 
 - sends OpenAI-compatible chat-completions requests;
 - accepts only `http` and `https` base URLs;
-- does not follow redirects;
+- does not follow redirects with `httpx`; the `urllib` fallback follows a 301,
+  302, or 303 without the authorization header;
 - redacts credential-like values from HTTP error text;
 - uses `httpx` when installed and falls back to `urllib`; and
 - does not translate native provider request formats.

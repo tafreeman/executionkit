@@ -1,7 +1,7 @@
 # Public API index
 
-Import from the package root, because that is the surface ExecutionKit keeps
-stable between releases.
+Import from the package root. Internal modules can move in any release, and while
+the package is Alpha, public names can still change between minor versions.
 
 ```python
 from executionkit import Provider, TokenUsage, consensus

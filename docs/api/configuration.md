@@ -18,7 +18,9 @@ Provider(
 ```
 
 - `base_url` must use `http` or `https`. The client appends
-  `/chat/completions` and does not follow redirects.
+  `/chat/completions`. Use the final URL, because redirects do not work. With the
+  `httpx` extra the client does not follow them. Without it, `urllib` follows a
+  301, 302, or 303 as a `GET` that carries no prompt and no authorization header.
 - An empty `api_key` means the client omits the authorization header.
 - `timeout` is the time allowed for each request, in seconds.
 - `default_temperature` and `default_max_tokens` apply only when
@@ -64,6 +66,10 @@ which means a random value between zero and the capped exponential delay.
 A configured `rate_limit_strategy` acquires one token before every provider
 attempt. After a `RateLimitError`, it also applies the `retry_after` value
 carried by the error before it permits the next attempt.
+
+`max_retry_after` caps that server-supplied `retry_after` value in seconds, for
+both the retry wait and the token bucket. It is new in 0.5.0; earlier versions
+wait as long as the server asks. It must be zero or greater.
 
 ## TokenBucket
 

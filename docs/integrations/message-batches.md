@@ -23,6 +23,10 @@ The default base URL is `https://api.anthropic.com`. The client pins the
 `anthropic-version` header it was written against and runs the standard library's
 `urllib` in a worker thread, so it needs no Anthropic SDK and no extra dependency.
 
+Import these names from `executionkit.batches`. Since 0.5.0, importing them from
+the top-level `executionkit` package gives a `DeprecationWarning`, and 0.6.0
+removes those top-level names.
+
 ## Batch consensus
 
 ```python
@@ -48,6 +52,11 @@ print(result.cost)
 the answers with the same vote function as live `consensus()`, which compares answers
 after it trims them and collapses runs of whitespace. The two give the same result for
 the same set of answers.
+
+`consensus_batch()` always sends `temperature`, which defaults to `0.9`. Some newer
+Claude models reject a request that sets it with a 400 error, so check the model's page
+in [Anthropic's docs](https://platform.claude.com/docs) and pick one that accepts
+`temperature`. `map_batch()` sends it only when you set it.
 
 ## Batch map
 
@@ -76,7 +85,8 @@ prompt, so combine the results in your own code.
 Both helpers create a batch, poll until the provider reports that it has ended,
 fetch the result file and parse every expected entry. `poll_interval` sets the delay
 between status checks (5 seconds by default), and `timeout` is the wall-clock limit
-for waiting on the batch (1,800 seconds by default).
+for waiting on the batch (1,800 seconds by default). Anthropic allows a batch up to
+24 hours, so raise `timeout` for large jobs.
 
 ## Results host and gateways
 

@@ -17,6 +17,13 @@ Choose a model the endpoint supports and test the features you need. Do not
 assume that an endpoint supports tools or streaming because it supports basic
 chat completions.
 
+`Provider` sends `temperature` and `max_tokens` with every request, and you
+cannot turn either one off. A model that rejects one of them answers with HTTP
+400, which raises `PermanentError`. OpenAI's o-series is one example, because it
+[does not accept `max_tokens`](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
+To use such a model, go through a gateway that drops the field or write a
+[custom provider](#custom-provider).
+
 ## OpenAI
 
 ```python
@@ -56,35 +63,28 @@ provider = Provider(
 ```
 
 See the
-[vLLM OpenAI-compatible server guide](https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html).
+[vLLM OpenAI-compatible server guide](https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/).
 
 ## llama.cpp
 
 ```python
 provider = Provider(
-    base_url="http://localhost:8080/v1",
+    base_url="http://localhost:9931/v1",
     model="<server-model-id>",
 )
 ```
+
+Current `llama-server` builds listen on port 9931, and older ones use 8080. If
+you start the server with `--port`, use that number instead.
 
 For llama.cpp, the selected model also needs a compatible chat template. See the
 [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1chatcompletions-openai-compatible-chat-completions-api).
 
 ## GitHub Models
 
-GitHub Models uses the current `models.github.ai` inference endpoint, and it
-expects model identifiers in the `publisher/model` format:
-
-```python
-provider = Provider(
-    base_url="https://models.github.ai/inference",
-    api_key=os.environ["GITHUB_TOKEN"],
-    model="<publisher>/<model-name>",
-)
-```
-
-The token needs permission to read models. See the
-[GitHub Models quick start](https://docs.github.com/en/github-models/quickstart).
+GitHub [retired GitHub Models](https://docs.github.com/en/github-models/quickstart)
+on 2026-07-30, so its inference endpoint no longer works for any customer. Use
+another endpoint on this page.
 
 ## Together AI
 
@@ -121,10 +121,24 @@ For offline fan-out work, ExecutionKit has a separate native integration. See
 
 ## Azure OpenAI
 
-The native Azure OpenAI REST API uses deployment-specific URLs, an `api-version`
-query parameter, and authentication formats that the default `Provider` does not
-construct. Use an OpenAI-compatible gateway, or implement a custom `LLMProvider`
-for the native API.
+Azure's v1 API accepts OpenAI-format requests without an `api-version`
+parameter, so you can point `Provider` at your resource:
+
+```python
+provider = Provider(
+    base_url="https://<resource-name>.openai.azure.com/openai/v1",
+    api_key=os.environ["AZURE_OPENAI_API_KEY"],
+    model="<deployment-name>",
+)
+```
+
+This follows Microsoft's
+[v1 API guide](https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle).
+ExecutionKit's own tests do not cover Azure, so check it against your resource.
+
+The older Azure API uses deployment-specific URLs and a required `api-version`
+query parameter, which `Provider` does not construct. For that API, use an
+OpenAI-compatible gateway or a custom `LLMProvider`.
 
 ## Provider options
 

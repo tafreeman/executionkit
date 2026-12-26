@@ -41,6 +41,16 @@ explicit no-network run, deselect them:
 python -m pytest -m "not live" -q
 ```
 
+CI also runs checks that this list leaves out, including these two:
+
+- When a pull request changes a workflow, actionlint and zizmor lint the
+  workflow files. Findings only warn until 2027-01-11, and from that date they
+  fail the job.
+- Once a month, `mutmut` plants small bugs in the modules listed under
+  `[tool.mutmut]` in `pyproject.toml` and counts how many the tests catch. The
+  job fails below the floor in `[tool.mutation-floors]`. It never runs on a
+  pull request.
+
 ## Optional pre-commit hooks
 
 ```bash
@@ -138,8 +148,10 @@ Avoid mixing unrelated cleanup into the same pull request.
 
 Add a line that starts with `Weakened check:` and states the reason when the
 change lowers a floor, skips a test, adds an exemption such as `# noqa`, or edits
-a workflow or other check configuration. CI identifies these pull requests and
-applies the `weakens-check` label.
+a workflow or other check configuration. CI identifies these pull requests,
+applies the `weakens-check` label, and comments with what it found. Pull requests
+from forks get the job summary only. Until 2027-01-11 a missing reason only warns,
+and from that date it fails the job.
 
 ## Security
 

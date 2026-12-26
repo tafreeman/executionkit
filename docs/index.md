@@ -19,7 +19,13 @@ third-party runtime dependencies.
     Those changes are listed under "Unreleased" in
     [CHANGELOG.md](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md).
 
-    Moving from 0.3.0? The
+    Moving from 0.4.0? Import `AnthropicBatchClient`, `consensus_batch`, and
+    `map_batch` from `executionkit.batches`, because the top-level names are
+    deprecated and 0.6.0 removes them. The
+    [0.5.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#050---2026-12-18)
+    lists the other changes, including the new cap on `Retry-After` waits.
+
+    Moving from 0.3.0? Read that entry too. The
     [0.4.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23)
     lists the changes and migration steps. The
     [`RetryConfig` reference](api/configuration.md#retryconfig) covers the
@@ -124,7 +130,7 @@ quality. Read the pattern page before you choose defaults for production code.
 | Save and resume workflow progress | `WorkflowCheckpoint` |
 | Run ordered steps | `Plan`, `PlanStep` |
 | Approve work before it runs | `ApprovalGate` |
-| Observe calls and steps | `TraceEvent`, `TraceCallback` |
+| Observe calls and steps | `TraceEvent`, `TraceCallback`, `TraceCollector` |
 | Run repeatable checks | `EvalCase`, `EvalReport` |
 
 Start with [Execution controls](guides/execution-controls.md),

@@ -12,6 +12,15 @@ a pooled `httpx.AsyncClient` when the `httpx` extra is installed.
 
 ::: executionkit.provider.Provider
 
+## Claude subscription transport
+
+`ClaudeAgentProvider` needs the `claude` extra and the Claude Code CLI. Without
+the extra, the constructor raises `ImportError`. It does not support tool calls.
+For setup and limits, read
+[Claude Agent SDK](../integrations/claude-agent-sdk.md).
+
+::: executionkit.claude_sdk.ClaudeAgentProvider
+
 ## Provider protocols
 
 These are structural protocols, so a custom provider does not need to inherit from

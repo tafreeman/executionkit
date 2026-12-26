@@ -71,6 +71,8 @@ The `max_retries` setting counts the additional attempts after the initial call:
 | `3` (the default) | 4 |
 
 Retry delays use full jitter, ranging from zero to the capped exponential delay.
+After a `RateLimitError`, the wait is at least the server's `retry_after` value,
+capped at `max_retry_after` (300 seconds by default, new in 0.5.0).
 The default configuration does not retry `PermanentError`.
 `asyncio.CancelledError` propagates immediately.
 
@@ -199,6 +201,35 @@ because caller-owned callbacks can log or transmit every payload they receive.
 When the `otel` extra is installed, `executionkit.observability.llm_span()` and
 `record_llm_span_attributes()` can add spans to an OpenTelemetry SDK that your
 application has configured. The package does not configure an exporter.
+
+### Summarize the calls
+
+`TraceCollector` is a ready-made callback, new in 0.5.0, that joins the
+`llm_call_*` events into one record per logical call. Use it when you want
+latency, retry, and token totals for a run without writing your own handler:
+
+```python
+from executionkit import MockProvider, TraceCollector, consensus
+
+collector = TraceCollector()
+await consensus(MockProvider(responses=["FR"]), "ISO code?", num_samples=3, trace=collector)
+
+summary = collector.summary()
+print(summary["calls"], summary["retries"], summary["failed"])
+print(summary["usage"]["input_tokens"])
+```
+
+Output:
+
+```text
+3 0 0
+None
+```
+
+Token totals cover only the calls whose provider reported usage. The total here
+is `None`, not zero, because `MockProvider` reports none. To add a cost estimate,
+pass both `input_rate` and `output_rate` to `summary()`. The per-call records are
+in `collector.records`.
 
 ## Related
 
