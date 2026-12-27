@@ -238,6 +238,8 @@ class ClaudeAgentProvider:
             which is what every non-agentic pattern wants.
         env: Extra environment for the CLI subprocess, applied over the API-key
             scrub. Use it to deliberately restore API-key authentication.
+        extra_options: Extra ``ClaudeAgentOptions`` fields, applied after the fixed
+            ones such as ``tools`` and ``env``.
     """
 
     model: str = DEFAULT_MODEL

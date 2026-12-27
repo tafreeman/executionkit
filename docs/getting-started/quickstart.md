@@ -1,7 +1,8 @@
 # Quick start
 
-You run a three-sample consensus call first, then try the other patterns and the
-synchronous wrappers.
+This page takes you from installation to a working three-sample consensus call, and
+then shows you the other patterns, cumulative usage tracking, and the synchronous
+wrappers.
 
 ## 1. Install
 
@@ -9,8 +10,8 @@ synchronous wrappers.
 python -m pip install executionkit
 ```
 
-Once the installation finishes, set your credentials and a model
-name as environment variables for your endpoint. For an OpenAI endpoint, the
+Once the installation finishes, set your credentials and a model name as environment
+variables, which keeps the key out of your source code. For an OpenAI endpoint, the
 configuration looks like this:
 
 === "macOS or Linux"
@@ -66,8 +67,8 @@ Run it:
 python quickstart.py
 ```
 
-Your token counts depend on the endpoint, but the output has the following
-shape:
+Your token counts depend on the endpoint, but when all three answers agree, the
+output has the following shape:
 
 ```text
 FR
@@ -100,7 +101,12 @@ their limits, see [Provider setup](providers.md).
 
 ## 4. Choose another pattern
 
+Each example reuses the `provider` you built above.
+
 ### Iterative refinement
+
+`refine_loop()` scores an answer and revises it until the score reaches your target
+or the loop runs out of iterations:
 
 ```python
 from executionkit import refine_loop
@@ -118,6 +124,9 @@ generated. If you need a predictable scoring rule, pass in your own evaluator
 instead.
 
 ### Tool loop
+
+`react_loop()` lets the model call functions that you register, which gives it
+information it doesn't have on its own:
 
 ```python
 from executionkit import Tool, react_loop
@@ -152,6 +161,9 @@ from the model to the tool, but the tool body runs with the permissions of the
 current process.
 
 ### Structured output
+
+`structured()` parses the model's JSON and runs your validator, and when either step
+fails, it sends the error back to the model and asks for a corrected answer:
 
 ```python
 from executionkit import structured
@@ -195,7 +207,7 @@ result = consensus_sync(provider, "Return only the result of 2 + 2.")
 print(result.value)
 ```
 
-Sync wrappers call `asyncio.run()`. They raise `RuntimeError` inside an already
+Sync wrappers call `asyncio.run()`, so they raise `RuntimeError` inside an already
 running event loop, including async web handlers and most notebook kernels. Use
 `await` in those environments.
 

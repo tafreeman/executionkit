@@ -6,10 +6,11 @@ tags:
 
 # ReAct Tool Loop
 
-`react_loop()` lets a model request registered tools inside a bounded loop.
-Each round returns either a final answer or one or more tool calls. The loop
-optionally approves the calls, then validates and runs them with timeouts, adds
-their results to the conversation, and asks the model again.
+`react_loop()` lets a model request registered tools inside a bounded loop, which is
+how a model reaches information or actions that your application controls. Each round
+returns either a final answer or one or more tool calls. The loop optionally approves
+the calls, then validates and runs them with timeouts, adds their results to the
+conversation, and asks the model again.
 
 ## When to use / when not to use
 
@@ -141,7 +142,7 @@ Even full JSON Schema validation verifies only the structure of the data, not
 application authorization. Each tool must still validate paths, identifiers,
 permissions, SQL inputs, shell inputs, and other domain rules before it acts.
 
-`execute` must be **async** and return a **string**. Convert non-string results yourself.
+`execute` must be **async** and return a **string**, so convert non-string results yourself.
 
 ## Approval gates
 
@@ -180,7 +181,7 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 
 - **`O(rounds)` LLM calls**, bounded by `max_rounds`. Each round is one
   completion, however many tools it calls.
-- **Rounds are sequential.** Tool calls inside one round run concurrently, up
+- **Rounds are sequential**, while tool calls inside one round run concurrently, up
   to `max_tool_calls_per_round`.
 - **Context grows every round** unless `max_history_messages` is configured. A
   `summarizer` can add a summary of the removed messages to the active request.
@@ -199,11 +200,11 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 
 ## Security notes
 
-- Never pass model-generated text to `eval()`, `exec()`, or a shell. Treat
+- Never pass model-generated text to `eval()`, `exec()`, or a shell, and treat
   every tool argument as untrusted input.
 - A tool exception returns only its class name to the model (for example,
   `"Tool 'X' failed: TimeoutError"`), not the exception message or traceback.
-- Set short timeouts for network tools.
+- Set short timeouts for network tools, because the default is 30 seconds per call.
 
 See the [security policy](../security.md#tool-execution) for what the loop
 checks and what the caller must still do.

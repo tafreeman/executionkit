@@ -1,9 +1,10 @@
 # Architecture
 
-ExecutionKit is an in-process Python library that provides bounded LLM call
-patterns, provider transport, usage accounting, and small coordination helpers.
-The calling application owns persistence, scheduling, identity, authorization,
-and user interfaces.
+ExecutionKit is an in-process Python library that provides bounded large language
+model (LLM) call patterns, provider transport, usage accounting, and small
+coordination helpers, while the calling application owns persistence, scheduling,
+identity, authorization, and user interfaces. Read this page before you change a
+module boundary or write your own pattern or provider.
 
 ## Package boundaries
 
@@ -22,9 +23,9 @@ flowchart TD
     App --> MCP["MCP stdio subpackage (executionkit.mcp)"]
 ```
 
-Dependencies in this diagram point downward. The engine does not select
-providers or own application state, and the patterns depend on the provider
-protocols rather than on the concrete HTTP client.
+Dependencies in this diagram point downward. The engine does not select providers
+or own application state, and the patterns depend on the provider protocols rather
+than on the concrete HTTP client, so you can pass them your own provider.
 
 ## Module map
 
@@ -115,21 +116,21 @@ A normal pattern call follows this order:
 7. Emit trace events and checkpoints at documented boundaries.
 
 Retry attempts repeat steps 3 through 5, so each failed attempt consumes a call
-slot. A failed attempt normally adds no token usage, because the provider did
-not return any usage information.
+slot, although it normally adds no token usage because the provider did not return
+any usage information.
 
 ## Concurrency and accounting
 
 Concurrent calls within a pattern share one `CostTracker`. The budget check and
 the call reservation happen with no `await` between them, so coroutines on one
 event loop cannot race past the call limit. Token fields are enforced as
-pre-dispatch checks. A response can cross a token limit, because its usage is
-known only after it completes, and the next call is then blocked. See
+pre-dispatch checks, which means a response can cross a token limit, because its
+usage is known only after it completes, and the next call is then blocked. See
 [Execution controls](guides/execution-controls.md#call-and-token-budgets).
 
-`CostTracker`, `TokenBucket`, `Kit`, and workflow state are not safe for
-concurrent access from multiple operating-system threads. Use separate
-instances or add application-level locking.
+`CostTracker`, `TokenBucket`, `Kit`, and workflow state are not safe for concurrent
+access from multiple operating-system threads, so use separate instances or add
+application-level locking.
 
 For rate limiting, `Kit(rate_limiter=...)` takes one token per top-level Kit
 method, while `RetryConfig(rate_limit_strategy=...)` takes one token per
@@ -149,37 +150,39 @@ The concrete `Provider`:
 
 - sends OpenAI-compatible chat-completions requests;
 - accepts only `http` and `https` base URLs;
-- does not follow redirects;
+- does not follow redirects with `httpx`; the `urllib` fallback follows a 301,
+  302, or 303 without the authorization header;
 - redacts credential-like values from HTTP error text;
 - uses `httpx` when installed and falls back to `urllib`; and
 - does not translate native provider request formats.
 
-Provider and model compatibility remain configuration concerns, because the
-transport does not discover model capabilities.
+The transport does not discover model capabilities, so provider and model
+compatibility remain part of your configuration.
 
 ## Tool execution boundary
 
-`react_loop()` treats model-requested tool calls as untrusted input. It rejects
-duplicate tool names at start. For each call it asks the configured
-`ApprovalGate` first, so the approver sees the arguments before they are
-checked. An approved call (or any call when no gate is set) is then checked
-against the registered tools and validated, using full JSON Schema when
-`jsonschema` is installed. A denied call is never validated or run. The loop
-applies a timeout, runs calls from one round concurrently, and truncates each
-observation before adding it to the history. These checks do not replace
-authorization inside a tool. See [ReAct tool loop](patterns/react-loop.md) and
-the [security policy](security.md).
+`react_loop()` treats model-requested tool calls as untrusted input, and it rejects
+duplicate tool names at start. For each call it asks the configured `ApprovalGate`
+first, so the approver sees the arguments before they are checked. An approved call
+(or any call when no gate is set) is then checked against the registered tools and
+validated, using full JSON Schema when `jsonschema` is installed, while a denied
+call is never validated or run.
+
+The loop applies a timeout, runs calls from one round concurrently, and truncates
+each observation before adding it to the history. These checks do not replace
+authorization inside a tool. See [ReAct tool loop](patterns/react-loop.md) and the
+[security policy](security.md).
 
 ## State, checkpoints, and resume
 
-Pattern checkpoints are observation callbacks. Exceptions they raise are logged
-and do not stop the pattern.
+Pattern checkpoints are observation callbacks, so any exception they raise is
+logged and does not stop the pattern.
 
 Workflow checkpoints hold the completed outputs and accumulated usage after each
 ready batch, and the caller provides the persistence function. A resumed
-workflow skips the step names that are already in `checkpoint.outputs`.
-Exceptions from the workflow checkpoint callback propagate to the caller. See
-[Workflows and approvals](guides/workflows.md#save-and-resume).
+workflow skips the step names that are already in `checkpoint.outputs`. Unlike
+pattern checkpoints, exceptions from the workflow checkpoint callback propagate to
+the caller. See [Workflows and approvals](guides/workflows.md#save-and-resume).
 
 Checkpoint data can contain prompts, outputs, tool observations, and
 application context. The caller is therefore responsible for access control,
@@ -187,15 +190,15 @@ encryption, retention, and schema migration.
 
 ## Value and mutation model
 
-Public result types are implemented as frozen, slotted dataclasses. They block
-field reassignment, and metadata created by the library is generally wrapped in
-`MappingProxyType`.
+Public result types are frozen, slotted dataclasses that block field reassignment,
+and metadata created by the library is generally wrapped in `MappingProxyType`.
 
 This provides only shallow immutability, so a caller-supplied nested list or
 mapping can remain mutable after it is placed inside another value. Copy
 untrusted mutable inputs when you require a stable snapshot.
 
-Stateful helpers are intentionally mutable:
+Three stateful helpers are intentionally mutable, because their job is to
+accumulate information between calls:
 
 - `CostTracker` accumulates counts;
 - `TokenBucket` tracks refill time and penalties;
@@ -207,10 +210,12 @@ All library exceptions derive from `ExecutionKitError`, and they can carry
 partial `cost` and diagnostic `metadata`. The hierarchy is in the
 [execution helper API](api/execution.md#exceptions).
 
-Retry behavior is type-based. By default, `RateLimitError` and
+Retry behavior depends on the exception type. By default, `RateLimitError` and
 `ProviderError` are retryable, and `PermanentError` is not.
 
 ## Extension rules
+
+Follow these rules when you add a provider or write your own pattern:
 
 - Implement `LLMProvider` for another OpenAI-compatible transport or a test
   double.

@@ -5,6 +5,10 @@ update the documentation when a public contract changes.
 
 ## Set up the repository
 
+Clone the repository, create a virtual environment, and install the package in
+editable mode with the `dev` and `docs` extras, which supply the tools that the
+checks below need:
+
 ```bash
 git clone https://github.com/tafreeman/executionkit.git
 cd executionkit
@@ -31,8 +35,8 @@ python -m mkdocs build --strict
 ```
 
 `pytest` enforces branch coverage through `pyproject.toml` and fails below 80
-percent. Focused test runs are helpful while you develop, but only the full
-suite checks that package-wide gate.
+percent. That gate covers the whole package, so focused test runs are helpful while
+you develop, but only the full suite checks it.
 
 Tests marked `live` are skipped unless `EXECUTIONKIT_LIVE_EVAL=1` is set. For an
 explicit no-network run, deselect them:
@@ -41,7 +45,20 @@ explicit no-network run, deselect them:
 python -m pytest -m "not live" -q
 ```
 
+CI also runs checks that this list leaves out, including these two:
+
+- When a pull request changes a workflow, actionlint and zizmor lint the
+  workflow files. Findings only warn until 2027-01-11, and from that date they
+  fail the job.
+- Once a month, `mutmut` plants small bugs in the modules listed under
+  `[tool.mutmut]` in `pyproject.toml` and counts how many the tests catch. The
+  job fails below the floor in `[tool.mutation-floors]`, and it never runs on a
+  pull request.
+
 ## Optional pre-commit hooks
+
+The hooks catch formatting problems and committed secrets before CI does, so
+installing them saves you a failed run:
 
 ```bash
 python -m pip install pre-commit
@@ -49,9 +66,8 @@ pre-commit install
 pre-commit run --all-files    # run them by hand
 ```
 
-The hooks run Ruff, Ruff formatting, mypy, private-key detection, merge-marker
-checks, whitespace fixes, and Gitleaks. They do not replace the full checks
-above.
+They run Ruff, Ruff formatting, mypy, private-key detection, merge-marker checks,
+whitespace fixes, and Gitleaks, but they do not replace the full checks above.
 
 ## Testing rules
 
@@ -63,7 +79,8 @@ above.
 - When changing an optional integration, test both the installed and
   not-installed paths where practical.
 
-`MockProvider` is part of the public test surface:
+`MockProvider` returns the responses you give it in order and is part of the public
+test surface, so you can use it in tests like this:
 
 ```python
 from executionkit import MockProvider
@@ -75,7 +92,7 @@ provider = MockProvider(responses=["first response", "second response"])
 
 - Add type annotations to public and internal function signatures.
 - Keep `mypy --strict` clean.
-- Do not mutate frozen result objects. Create a new value instead. A frozen
+- Do not mutate frozen result objects, and create a new value instead. A frozen
   dataclass blocks field reassignment but does not make nested
   caller-supplied objects immutable.
 - Use named constants or configuration fields for behavior that callers may
@@ -86,10 +103,9 @@ provider = MockProvider(responses=["first response", "second response"])
 
 ## Architecture boundaries
 
-ExecutionKit is an in-process library. Do not add dashboards, persistent
+ExecutionKit is an in-process library, so do not add dashboards, persistent
 schedulers, retrieval storage, a native provider-adapter matrix, or multi-agent
-coordination. Those belong in the calling application or in a higher-level
-runtime.
+coordination. Those belong in the calling application or in a higher-level runtime.
 
 Read the [architecture guide](https://tafreeman.github.io/executionkit/architecture/)
 before changing a boundary between modules.
@@ -105,8 +121,8 @@ Update the documentation in the same change when you alter any of the following:
 - the package scope.
 
 Write for an engineer who has not read the implementation. Define each term
-before you use it, prefer short sentences, and state the limits of a feature
-next to what it can do.
+before you use it, connect each fact to the reason for it, and state the limits
+of a feature next to what it can do.
 
 `CONTRIBUTING.md`, `SECURITY.md`, and `CHANGELOG.md` are the sources for their
 pages on the documentation site. Edit the root file rather than the small
@@ -114,7 +130,7 @@ include file under `docs/`.
 
 `python scripts/check_doc_facts.py` compares public exports, pattern pages,
 tracked pages, navigation, root-file includes, Python examples, and the
-architecture module map with the source tree. The strict MkDocs build checks
+architecture module map with the source tree, and the strict MkDocs build checks
 links and anchors.
 
 ## Commits and pull requests
@@ -138,8 +154,10 @@ Avoid mixing unrelated cleanup into the same pull request.
 
 Add a line that starts with `Weakened check:` and states the reason when the
 change lowers a floor, skips a test, adds an exemption such as `# noqa`, or edits
-a workflow or other check configuration. CI identifies these pull requests and
-applies the `weakens-check` label.
+a workflow or other check configuration. CI identifies these pull requests,
+applies the `weakens-check` label, and comments with what it found. Pull requests
+from forks get the job summary only. Until 2027-01-11 a missing reason only warns,
+and from that date it fails the job.
 
 ## Security
 
@@ -147,10 +165,10 @@ Read the [security policy](https://github.com/tafreeman/executionkit/blob/main/S
 before changing HTTP handling, credential handling, tool execution, prompt
 construction, serialization, subprocess use, or release workflows.
 
-Do not commit credentials or realistic-looking placeholder secrets. Examples
-must read credentials from environment variables. Do not weaken a
-security check with a broad suppression. Instead, document the specific false
-positive and keep the suppression as narrow as possible.
+Do not commit credentials or realistic-looking placeholder secrets. Examples must
+read credentials from environment variables. Do not weaken a security check with a
+broad suppression. Instead, document the specific false positive and keep the
+suppression as narrow as possible.
 
 ## Release changes
 
@@ -162,7 +180,7 @@ migration steps, and new failure modes in its description. Release notes are
 generated from those titles (`.github/release.yml`), and the changelog is
 written once, when a release is cut.
 
-The release workflow publishes through PyPI trusted publishing. Do not add API
+The release workflow publishes through PyPI trusted publishing, so do not add API
 tokens to the workflow or repository.
 
 ## Questions

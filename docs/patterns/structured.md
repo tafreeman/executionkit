@@ -109,7 +109,7 @@ A validator is `Callable[[StructuredValue], str | None | bool]` where `Structure
 | `False` | ✗ Reject with generic message |
 | any other string | ✗ Reject; the string becomes the repair prompt's error description |
 
-The validator runs only when JSON parses successfully. Parse errors trigger repair regardless.
+The validator runs only when the JSON parses successfully, and parse errors trigger repair whether or not you supply one.
 
 ## Metadata keys
 

@@ -1,4 +1,8 @@
-"""Minimal structured-output example for ExecutionKit."""
+"""Minimal structured-output example for ExecutionKit.
+
+Run:
+    OPENAI_API_KEY=sk-... python examples/structured_output.py
+"""
 
 from __future__ import annotations
 

@@ -35,7 +35,9 @@ print(report.summary())
 assert report.passed
 ```
 
-`run` and `check` may be sync or async. The check result is interpreted as:
+`run` may be sync or async, but `check` must be a plain function, because the suite
+does not await it and an async `check` always fails its case. The return value of
+`check` decides the outcome:
 
 | Return value | Outcome |
 |---|---|
@@ -49,8 +51,9 @@ functions, and require that `report.passed` is true.
 
 ## Use an accuracy threshold
 
-Live model output can vary between runs. Set `min_accuracy` only when a partial
-pass rate is an intentional part of the evaluation definition:
+Live model output can vary between runs, so you can accept a partial pass rate with
+`min_accuracy`. Set it only when that rate is an intentional part of the evaluation
+definition:
 
 ```python
 report = await run_eval_suite(cases, min_accuracy=0.8)
@@ -64,13 +67,15 @@ With a threshold configured, `report.passed` still means that every case passed,
 while `report.accuracy_passed` compares the measured accuracy with
 `min_accuracy`.
 
-Do not lower a threshold merely to make an unstable run pass. Record the model,
+Do not lower a threshold only to make an unstable run pass. Record the model,
 endpoint, prompt version, dataset version, and sample size outside the basic
 `EvalReport` when those values matter.
 
 ## Evaluate conversation state
 
-`ConversationScript` drives several text-only turns through one `Kit`:
+Some defects only appear when a later answer depends on an earlier turn.
+`ConversationScript` tests for them by driving several text-only turns through one
+`Kit` and checking each reply:
 
 ```python
 from executionkit import (
@@ -104,6 +109,9 @@ around each turn.
 
 ## Enable a live provider
 
+`live_provider_from_env()` lets the same test suite include live checks without
+calling a real endpoint unless you opt in:
+
 ```python
 from executionkit import live_provider_from_env
 
@@ -121,8 +129,8 @@ EXECUTIONKIT_MODEL=<model ID>
 EXECUTIONKIT_API_KEY=<optional key>
 ```
 
-When the enable flag is absent, the helper returns `None`. When the flag is
-set, a missing base URL or model value raises `ValueError`.
+When the enable flag is absent, the helper returns `None`, and when the flag is set,
+a missing base URL or model value raises `ValueError`.
 
 Keep live checks separate from the required repeatable checks. A live run can
 fail because of endpoint outages, rate limits, model changes, or sampling
@@ -130,7 +138,8 @@ variation, even when the package behavior is unchanged.
 
 ## Repository eval tiers
 
-The repository uses several tiers for different questions:
+ExecutionKit's own tests are split into tiers, because each one answers a different
+question:
 
 | Tier | Question | Required for normal CI |
 |---|---|---|
@@ -140,16 +149,16 @@ The repository uses several tiers for different questions:
 | Judge calibration | Does the chosen judge rank controlled good and bad answers in the expected order? | No |
 | Claude corpus review | Does an external model agree with the written expected outcome for each failure case? | No |
 
-Only the first two tiers are repeatable package gates. The live and judge tiers
-provide additional evidence, but they are not proof of general model quality.
+Only the first two tiers are repeatable package gates, while the live and judge
+tiers provide additional evidence that is not proof of general model quality.
 
 ## Build useful cases
 
 A good evaluation case states the behavior being checked, the input and relevant
 configuration, and the expected result or failure mode. It also explains why the
-check is stable and which change should make it fail. Avoid checks that only
-assert that a non-empty string came back. Prefer exact values, bounded
-invariants, metadata, error types, or application rules.
+check is stable and which change should make it fail. Prefer exact values, bounded
+invariants, metadata, error types, or application rules, and avoid checks that only
+assert that a non-empty string came back.
 
 ## Related
 

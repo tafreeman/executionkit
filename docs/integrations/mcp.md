@@ -1,7 +1,8 @@
 # MCP server
 
-ExecutionKit includes a small Model Context Protocol (MCP) server, implemented
-with the Python standard library.
+ExecutionKit includes a small Model Context Protocol (MCP) server, implemented with
+the Python standard library, so an MCP client can call `consensus` and a restricted
+`react_loop` without writing any Python.
 
 ## Start it
 
@@ -32,24 +33,28 @@ the command, and do not type interactive prompts into the process.
 
 The server can also start without the provider environment variables. In that
 case, `initialize` and `tools/list` still work, while `tools/call` returns a
-structured error that explains the missing configuration.
+structured error that explains the missing configuration, so you can confirm that
+the client connects before you set up an endpoint.
 
 ## Exposed tools
 
 | Tool | Inputs | Limits |
 |---|---|---|
-| `consensus` | `prompt`, optional `n`, `strategy`, `temperature` | `n` is clamped to 1 through 9. |
-| `react_loop` | `prompt`, optional `max_rounds` | Rounds are clamped to 1 through 8. Tools inside the loop are fixed. |
+| `consensus` | `prompt`, optional `n`, `strategy`, `temperature` | `n` must be 1 through 9 and defaults to 3. `temperature` must be 0 through 2. |
+| `react_loop` | `prompt`, optional `max_rounds` | `max_rounds` must be 1 through 8 and defaults to 5. Tools inside the loop are fixed. |
 
-The MCP `react_loop` can use only the built-in calculator and echo tools. MCP
-callers cannot register Python functions.
+A value outside these limits is not adjusted. Instead, the call returns a tool result
+with `isError: true` that names the allowed range.
 
-The calculator parses arithmetic expressions with an abstract syntax tree (AST)
-allowlist, and it does not call `eval()`.
+The MCP `react_loop` can use only the built-in calculator and echo tools, and MCP
+callers cannot register Python functions. The calculator parses arithmetic
+expressions with an abstract syntax tree (AST) allowlist, and it does not call
+`eval()`.
 
 ## Protocol scope
 
-The server supports the `tools` capability over stdio. It does not advertise:
+The server supports the `tools` capability over stdio (standard input and output),
+and it does not advertise:
 
 - resources;
 - prompts;
@@ -61,28 +66,28 @@ The server supports the `tools` capability over stdio. It does not advertise:
 
 The server recognizes MCP protocol revisions `2024-11-05`, `2025-03-26`,
 `2025-06-18`, and `2025-11-25`, and it prefers `2025-11-25`. When a client
-proposes one of those revisions, the server echoes it back. The server answers
-any other proposal with `2025-11-25`.
+proposes one of those revisions, the server echoes it back, and it answers any
+other proposal with `2025-11-25`.
 
 !!! note "New in 0.4.0: 2025-11-25 preference"
-    0.3.0 preferred `2025-06-18`. 0.4.0 added `2025-11-25` and made it the
+    0.3.0 preferred `2025-06-18`, and 0.4.0 added `2025-11-25` and made it the
     preferred revision. `2025-06-18` is still recognized.
 
 These are the handshake-based revisions, which are built on `initialize` plus
 `notifications/initialized`. The server does **not** implement revision
 `2026-07-28` or later. That revision removed the handshake and requires a
 `server/discover` RPC and per-request versioning, none of which exist here, so
-the server does not accept it. A `2026-07-28` client still falls back safely. It
-probes with `server/discover`, the server answers with a JSON-RPC error and
-refuses `tools/call` until `initialize` succeeds, and the client treats that
+the server does not accept it. A `2026-07-28` client still falls back safely,
+because it probes with `server/discover`, the server answers with a JSON-RPC error
+and refuses `tools/call` until `initialize` succeeds, and the client treats that
 response as coming from a handshake-era server.
 
-JSON-RPC parse, request, method, and parameter errors use the standard error
-codes. Tool execution failures use MCP tool results with `isError: true`.
+JSON-RPC parse, request, method, and parameter errors use the standard error codes,
+while tool execution failures use MCP tool results with `isError: true`.
 
 ## Client configuration shape
 
-MCP clients use different configuration files. The process definition has this
+MCP clients use different configuration files, but the process definition has this
 general shape:
 
 ```json
@@ -98,19 +103,20 @@ general shape:
 ```
 
 Set the command to the Python executable from the environment where ExecutionKit
-is installed.
+is installed, so that the server can import the package.
 
 ## Security boundary
 
-The server intentionally exposes a smaller surface than the library API:
+The server intentionally exposes a smaller surface than the library API, which
+limits what a client can make it do:
 
 - no remote transport is opened;
 - no arbitrary Python tool is accepted over the protocol;
 - numeric tool arguments are bounded; and
 - provider configuration comes from the server process environment.
 
-The backing model still receives the prompts that the MCP client supplies.
-Apply your normal endpoint access controls and logging rules.
+The backing model still receives the prompts that the MCP client supplies, so apply
+your normal endpoint access controls and logging rules.
 
 ## Related
 

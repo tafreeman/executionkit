@@ -1,31 +1,43 @@
 # ExecutionKit
 
-ExecutionKit is an async Python library for common LLM call patterns and for
-small workflows that run inside your own process. It provides:
+ExecutionKit is an async Python library that runs common large language model
+(LLM) call patterns for you, such as voting across several answers or letting the
+model call your tools, with limits on calls, tokens, and retries. It runs inside
+your own process and provides:
 
 - six bounded call patterns;
 - an HTTP client for OpenAI-compatible chat-completions endpoints;
-- cost, retry, rate-limit, trace, approval, and checkpoint helpers;
+- cost, retry, rate-limit, trace, approval, workflow, and checkpoint helpers;
 - repeatable evaluation helpers; and
 - optional MCP, Anthropic Message Batches, Claude Agent SDK, JSON Schema,
   HTTPX, and OpenTelemetry integrations.
 
-The base package supports Python 3.11 through 3.13 and has no required
-third-party runtime dependencies.
+The base package supports Python 3.11 through 3.13 and has no required third-party
+runtime dependencies, so installing it adds nothing else to your environment.
 
 !!! note "Release status"
-    `pip install executionkit` installs the latest release from PyPI. This site
-    is built from `main`, so it can describe changes that are not on PyPI yet.
+    `pip install executionkit` installs the latest release from PyPI, while this
+    site is built from `main`, so it can describe changes that are not on PyPI yet.
     Those changes are listed under "Unreleased" in
     [CHANGELOG.md](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md).
 
-    Moving from 0.3.0? The
-    [0.4.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23)
-    lists the changes and migration steps. The
+    Moving from 0.4.0? Import `AnthropicBatchClient`, `consensus_batch`, and
+    `map_batch` from `executionkit.batches`, because the top-level names are
+    deprecated and 0.6.0 removes them. The
+    [0.5.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#050---2026-12-18)
+    lists the other changes, including the new cap on `Retry-After` waits.
+
+    Moving from 0.3.0? Read that entry and the
+    [0.4.0 changelog entry](https://github.com/tafreeman/executionkit/blob/main/CHANGELOG.md#040---2026-09-23),
+    which lists the changes and migration steps. The
     [`RetryConfig` reference](api/configuration.md#retryconfig) covers the
     behavior change most likely to affect you.
 
 ## Install and run
+
+Install the package, set the `OPENAI_API_KEY` and `OPENAI_MODEL` environment
+variables, and run this example, which asks a model the same question three times
+and votes on the answers.
 
 ```bash
 python -m pip install executionkit
@@ -57,7 +69,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Expected output (token counts depend on the endpoint; the shape does not):
+When the three answers agree, you should see output with this shape, where only the
+token counts depend on the endpoint:
 
 ```text
 FR
@@ -65,10 +78,12 @@ FR
 TokenUsage(input_tokens=..., output_tokens=..., llm_calls=3)
 ```
 
-For optional extras, see [Installation](getting-started/installation.md). If you
+For optional extras, see [Installation](getting-started/installation.md), and if you
 use a different endpoint, see [Provider setup](getting-started/providers.md).
 
 ## Choose a pattern
+
+Each pattern solves one kind of problem, so start from what you need the model to do:
 
 | Need | Function | Guide |
 |---|---|---|
@@ -93,26 +108,29 @@ If your code does not already run an event loop, you can use the matching
 ## Understand the limits
 
 ExecutionKit makes specific guarantees rather than general claims about model
-quality. Read the pattern page before you choose defaults for production code.
+quality, so read the pattern page before you choose defaults for production code.
 
-- `consensus()` compares normalized response text. It does not judge meaning.
-- `refine_loop()` is only as useful as its evaluator. The built-in evaluator
-  is model-based; do not use it alone for high-impact decisions.
-- `react_loop()` bounds and validates the model-to-tool boundary. It does not
+- `consensus()` compares normalized response text and does not judge meaning.
+- `refine_loop()` is only as useful as its evaluator, and the built-in evaluator is
+  model-based, so do not use it alone for high-impact decisions.
+- `react_loop()` bounds and validates the model-to-tool boundary, but it does not
   isolate the Python tools you write.
-- `structured()` guarantees the returned data parsed and passed your
-  validator. It does not make the data factually correct.
-- Token budgets use provider-reported counts. Call budgets count dispatched
+- `structured()` guarantees the returned data parsed and passed your validator,
+  which does not make the data factually correct.
+- Token budgets use provider-reported counts, and call budgets count dispatched
   attempts, including retries.
-- Streaming helpers stream one model generation. They do not run the full
+- Streaming helpers stream one model generation, and they do not run the full
   consensus, map-reduce, structured-output, or tool-execution algorithms.
-- `consensus()`, `map_reduce()`, and `Workflow` run calls concurrently. If
-  several fail together, a `BudgetExhaustedError` is raised directly with the
-  group as its `__cause__`. Failures that differ and include no budget error
-  surface as an `ExceptionGroup`. Release 0.4.0 raises an `ExceptionGroup`
-  whenever two or more fail together, so use `except*` if you support it.
+- `consensus()`, `map_reduce()`, and `Workflow` run calls concurrently. If several
+  fail together and one of them is a `BudgetExhaustedError`, that error is raised
+  directly with the group as its `__cause__`, while failures that differ and
+  include no budget error surface as an `ExceptionGroup`. Release 0.4.0 raises an
+  `ExceptionGroup` whenever two or more fail together, so use `except*` if you
+  support it.
 
 ## Add execution controls
+
+The patterns work on their own, and you can add these helpers as you need them:
 
 | Task | API |
 |---|---|
@@ -124,7 +142,7 @@ quality. Read the pattern page before you choose defaults for production code.
 | Save and resume workflow progress | `WorkflowCheckpoint` |
 | Run ordered steps | `Plan`, `PlanStep` |
 | Approve work before it runs | `ApprovalGate` |
-| Observe calls and steps | `TraceEvent`, `TraceCallback` |
+| Observe calls and steps | `TraceEvent`, `TraceCallback`, `TraceCollector` |
 | Run repeatable checks | `EvalCase`, `EvalReport` |
 
 Start with [Execution controls](guides/execution-controls.md),
@@ -134,15 +152,15 @@ Start with [Execution controls](guides/execution-controls.md),
 ## Use an integration
 
 - [MCP server](integrations/mcp.md): exposes two package operations over
-  stdio, without adding the MCP SDK as a dependency.
-- [Anthropic Message Batches](integrations/message-batches.md): submits
-  offline fan-out work through Anthropic's native batch API. It is separate
-  from the OpenAI-compatible `Provider`.
+  stdio, without adding the Model Context Protocol (MCP) SDK as a dependency.
+- [Anthropic Message Batches](integrations/message-batches.md): submits offline
+  fan-out work through Anthropic's native batch API, separately from the
+  OpenAI-compatible `Provider`.
 - [Claude Agent SDK](integrations/claude-agent-sdk.md): reaches Claude through
   a Claude subscription sign-in instead of an API key.
 
 You can also install optional extras for connection pooling, full JSON Schema
-validation, or OpenTelemetry API spans. Without them, the package uses its
+validation, or OpenTelemetry API spans, and without them the package uses its
 standard-library path.
 
 ## Package boundary
@@ -150,8 +168,8 @@ standard-library path.
 ExecutionKit runs inside one Python process. It does not include retrieval,
 embeddings, vector storage, persistent or distributed scheduling, dashboards,
 spend management, native adapters for every model provider, or multi-agent
-coordination. Use it inside a larger application that supplies those. The
-[Architecture](architecture.md) page explains the module boundaries and
+coordination, so use it inside a larger application that supplies the ones you
+need. The [Architecture](architecture.md) page explains the module boundaries and
 extension points.
 
 ## Reference

@@ -125,7 +125,8 @@ result = await refine_loop(
 - **Up to `2 × (1 + max_iterations)` LLM calls** with the default evaluator
   (one generation and one evaluation per round). A custom evaluator that does
   not call the LLM halves this number.
-- **Sequential.** Each iteration depends on the previous response.
+- **Sequential.** Each iteration depends on the previous response, so iterations
+  cannot run in parallel.
 - **Best-result tracking.** The returned `value` is always the highest-scoring
   response observed, even if a later iteration regressed.
 - **Budgets.** `max_cost` is checked before every call. A successful response
@@ -140,7 +141,7 @@ by the callback is logged and ignored.
 
 | Exception | Cause |
 |-----------|-------|
-| `ValueError` | Default evaluator parsed a score outside `[0, 10]`. |
+| `ValueError` | A limit is out of range, your evaluator returned NaN or a score outside `[0.0, 1.0]`, or the default evaluator's reply held no number or one outside `[0, 10]`. |
 | `BudgetExhaustedError` | `max_cost` exceeded between iterations. |
 | `RateLimitError` / `ProviderError` | Bubbled from `Provider.complete` after retry exhaustion. |
 

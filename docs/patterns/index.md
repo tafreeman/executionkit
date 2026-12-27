@@ -1,7 +1,8 @@
 # Patterns overview
 
 ExecutionKit provides six asynchronous call patterns, and each one takes a
-provider and returns a `PatternResult`.
+provider and returns a `PatternResult`. Use this page to choose the one that fits
+your task and to see how many model calls it makes.
 
 | Pattern | Choose it when | Model-call shape |
 |---|---|---|
@@ -43,15 +44,16 @@ only the string representation of the previous value.
 
 ## Return contract
 
-Every pattern returns a `PatternResult`:
+Every pattern returns a `PatternResult`, so the same four fields are available
+whichever one you call:
 
 - `value` is the pattern output.
 - `score` is `None` unless the pattern defines a score.
 - `cost` is `TokenUsage(input_tokens, output_tokens, llm_calls)`.
 - `metadata` is a read-only mapping with keys listed on the pattern page.
 
-The `llm_calls` field counts dispatched attempts, including retries. Token
-counts come from successful provider responses.
+The `llm_calls` field counts dispatched attempts, including retries, while token
+counts come only from successful provider responses.
 
 ## Shared controls
 
@@ -65,8 +67,8 @@ Most call patterns accept:
 | `retry` | `RetryConfig` for retryable provider errors. |
 | `trace` | Sync or async callback receiving `TraceEvent`. |
 
-Some patterns also accept `on_checkpoint` callbacks. These callbacks expose the
-progress state but do not persist it; storage belongs to the caller.
+Some patterns also accept `on_checkpoint` callbacks, which expose the progress state
+but do not persist it, because storage belongs to the caller.
 
 Read [Execution controls](../guides/execution-controls.md) before you rely on
 budgets. Call-count limits are enforced strictly within one asyncio event loop,
@@ -83,6 +85,5 @@ async web handlers, or any other environment with an active event loop.
 
 Provider failures derive from `LLMError`, and pattern failures derive from
 `PatternError`. Both of these derive from `ExecutionKitError` and carry partial
-`cost` and `metadata`.
-
-See [Execution helper API](../api/execution.md#exceptions).
+`cost` and `metadata`, so you can still account for the calls made before the
+failure. See [Execution helper API](../api/execution.md#exceptions).
