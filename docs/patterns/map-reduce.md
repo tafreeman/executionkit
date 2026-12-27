@@ -6,8 +6,9 @@ tags:
 
 # Map-Reduce
 
-`map_reduce()` applies one prompt template to several inputs concurrently, then
-sends their outputs to one reduce prompt.
+`map_reduce()` applies one prompt template to several inputs concurrently, then sends
+their outputs to one reduce prompt, so you get a single combined answer from inputs
+that can be processed independently.
 
 ## When to use / when not to use
 
@@ -120,7 +121,7 @@ result = await map_reduce(
 ## Cost characteristics
 
 - **At least `map_count + 1` LLM calls**, and retries can increase that number.
-  Map calls run concurrently up to `max_concurrency`. The reduce call starts
+  Map calls run concurrently up to `max_concurrency`, and the reduce call starts
   only after every map call succeeds, so if any map call fails, the whole
   pattern fails.
 - **The reduce prompt grows with N**, because each map output is appended to it.

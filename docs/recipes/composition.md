@@ -6,11 +6,9 @@ tags:
 
 # Compose pattern calls
 
-`pipe()` runs an unconditional sequence. It converts each step's `value` to a
-string and passes that string to the next step.
-
-The example extracts facts as JSON, then writes a short summary from those
-facts:
+This recipe chains two patterns with `pipe()`, which runs an unconditional sequence,
+converting each step's `value` to a string and passing that string to the next step.
+The example extracts facts as JSON, then writes a short summary from those facts:
 
 ```python
 import asyncio
@@ -99,7 +97,8 @@ asyncio.run(main())
 - An `ExecutionKitError` carries cumulative cost and the completed
   `step_costs`.
 
-Metadata keys and budget arithmetic are on the [Pipe](../patterns/pipe.md) page.
+The metadata keys and budget arithmetic are covered on the
+[Pipe](../patterns/pipe.md) page.
 
 ## When not to use a pipe
 

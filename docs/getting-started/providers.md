@@ -1,6 +1,8 @@
 # Provider setup
 
-`Provider` sends:
+`Provider` is the built-in HTTP client for OpenAI-compatible endpoints. This page
+shows how to configure it for common ones and how to write a custom provider for
+anything else. For every call, `Provider` sends:
 
 ```text
 POST {base_url}/chat/completions
@@ -12,10 +14,10 @@ Both the request and the response use the OpenAI chat-completions format. The
 endpoint must return a `choices` array that contains message content, and it may
 report token usage in either OpenAI-style or Anthropic-style fields.
 
-ExecutionKit does not discover models or translate native provider formats.
-Choose a model the endpoint supports and test the features you need. Do not
-assume that an endpoint supports tools or streaming because it supports basic
-chat completions.
+ExecutionKit does not discover models or translate native provider formats, so
+choose a model the endpoint supports and test the features you need. Do not assume
+that an endpoint supports tools or streaming because it supports basic chat
+completions.
 
 `Provider` sends `temperature` and `max_tokens` with every request, and you
 cannot turn either one off. A model that rejects one of them answers with HTTP
@@ -74,10 +76,9 @@ provider = Provider(
 )
 ```
 
-Current `llama-server` builds listen on port 9931, and older ones use 8080. If
-you start the server with `--port`, use that number instead.
-
-For llama.cpp, the selected model also needs a compatible chat template. See the
+Current `llama-server` builds listen on port 9931, and older ones use 8080, so if
+you start the server with `--port`, use that number instead. The selected model
+also needs a compatible chat template, as described in the
 [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1chatcompletions-openai-compatible-chat-completions-api).
 
 ## GitHub Models
@@ -112,11 +113,10 @@ See [Groq OpenAI compatibility](https://console.groq.com/docs/openai).
 
 ## Anthropic
 
-Anthropic's Messages API is different from the OpenAI chat-completions API. For
-live requests, you can use an OpenAI-compatible gateway or write your own
-`LLMProvider` adapter.
-
-For offline fan-out work, ExecutionKit has a separate native integration. See
+Anthropic's Messages API is different from the OpenAI chat-completions API, so
+`Provider` cannot call it directly. For live requests, you can use an
+OpenAI-compatible gateway or write your own `LLMProvider` adapter. For offline
+fan-out work, ExecutionKit has a separate native integration, described in
 [Anthropic Message Batches](../integrations/message-batches.md).
 
 ## Azure OpenAI
@@ -142,12 +142,15 @@ OpenAI-compatible gateway or a custom `LLMProvider`.
 
 ## Provider options
 
-`base_url` and `model` are required. `api_key`, `default_temperature`,
-`default_max_tokens`, and `timeout` are optional. Defaults and meanings are in
+`base_url` and `model` are required, while `api_key`, `default_temperature`,
+`default_max_tokens`, and `timeout` are optional. Their defaults and meanings are in
 the [configuration reference](../api/configuration.md#provider). Pattern-level
 `temperature` and `max_tokens` override the provider defaults.
 
 ## Connection lifecycle
+
+Use `Provider` as an async context manager, so that any open connections are closed
+when your code finishes with it:
 
 ```python
 async with Provider(
@@ -158,8 +161,8 @@ async with Provider(
     result = await provider.complete([{"role": "user", "content": "Hello"}])
 ```
 
-When `httpx` is installed, `Provider` owns an `httpx.AsyncClient`. Leave the
-`async with` block or call `await provider.aclose()` to close it.
+When `httpx` is installed, `Provider` owns an `httpx.AsyncClient`, which closes when
+you leave the `async with` block or call `await provider.aclose()`.
 
 ## Custom provider
 
@@ -195,16 +198,13 @@ class MyProvider:
 
 To work with `react_loop()`, the adapter must also set `supports_tools = True`
 and return `ToolCall` objects. Set that flag only when the adapter can send tool
-schemas and parse tool calls correctly.
-
-For streaming support, implement the separate `StreamingProvider.stream()`
-protocol. The exact interfaces are documented in
+schemas and parse tool calls correctly. For streaming support, implement the separate
+`StreamingProvider.stream()` protocol. The exact interfaces are documented in
 [Providers and responses](../api/adapters.md).
 
 ## Security
 
-- Store keys outside source code, and use HTTPS for remote
-  endpoints.
+- Store keys outside source code, and use HTTPS for remote endpoints.
 - Treat `LLMResponse.raw` as unredacted provider data.
 - Apply an endpoint allowlist in the calling application when users can
   influence `base_url`.

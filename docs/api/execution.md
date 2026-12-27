@@ -1,5 +1,9 @@
 # Execution helper API
 
+This page covers the helpers that surround a pattern call, including the session,
+retries, pacing, cost, routing, workflows, approval, and tracing, along with the
+exception hierarchy.
+
 ## Session
 
 ::: executionkit.kit.Kit

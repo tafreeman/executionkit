@@ -1,13 +1,15 @@
 # Execution controls
 
-These controls limit or measure execution: call budgets, retries, pacing, cost
-estimates, cumulative usage, and traces. They do not measure the quality of an
-answer.
+These controls limit or measure what a pattern does while it runs, covering call
+budgets, retries, pacing, cumulative usage, cost estimates, and traces. They do not
+measure the quality of an answer, which is what the [evaluation](evaluation.md)
+helpers are for.
 
 ## Call and token budgets
 
-Patterns accept `max_cost=TokenUsage(...)`. `pipe()` accepts the same idea as
-`max_budget`.
+A budget stops a pattern from dispatching more calls once its recorded usage reaches
+a limit you set. Patterns accept it as `max_cost=TokenUsage(...)`, and `pipe()`
+accepts the same idea as `max_budget`.
 
 ```python
 from executionkit import TokenUsage, consensus
@@ -34,8 +36,8 @@ Each field of the budget is interpreted according to its value:
 
 Call accounting is strict within one asyncio event loop. The package checks and
 reserves a call slot without an `await` between those two operations, so
-concurrent samples cannot claim the same slot. Every dispatched retry reserves
-another slot.
+concurrent samples cannot claim the same slot, and every dispatched retry reserves
+another one.
 
 Token limits are checked before each call, using the usage reported by completed
 responses. The token count of the next response is unknown before dispatch, so a
@@ -47,6 +49,9 @@ output bound for each response, also set `max_tokens`.
 loop and are not thread-safe.
 
 ## Retries
+
+`RetryConfig` controls how many times a failed provider call is repeated, how long
+each wait can be, and which exceptions qualify:
 
 ```python
 from executionkit import ProviderError, RateLimitError, RetryConfig
@@ -73,16 +78,18 @@ The `max_retries` setting counts the additional attempts after the initial call:
 Retry delays use full jitter, ranging from zero to the capped exponential delay.
 After a `RateLimitError`, the wait is at least the server's `retry_after` value,
 capped at `max_retry_after` (300 seconds by default, new in 0.5.0).
-The default configuration does not retry `PermanentError`.
+The default configuration does not retry `PermanentError`, and
 `asyncio.CancelledError` propagates immediately.
 
-Transport retries and pattern-level retries serve different purposes:
+Transport retries and pattern-level retries serve different purposes, although their
+names are similar:
 
 - `RetryConfig` repeats a failed provider call.
 - `structured(max_retries=...)` asks the model to repair invalid JSON.
 - `refine_loop(max_iterations=...)` asks for revised content.
 
-Each of these three mechanisms can add model calls to your total.
+Each of these three mechanisms can add model calls to your total, so account for all
+of them when you set a call budget.
 
 ## Rate control
 
@@ -150,8 +157,8 @@ not included in the cumulative total.
 
 ## Estimate money from token counts
 
-ExecutionKit does not include a model-price table. Supply current per-token
-rates from the provider and account tier you use:
+ExecutionKit does not include a model-price table, so supply current per-token rates
+from the provider and account tier you use:
 
 ```python
 import os
@@ -167,8 +174,8 @@ estimated = estimate_cost(
 )
 ```
 
-The function performs only the arithmetic. It does not validate rates,
-currencies, discounts, cached-token pricing, or model names.
+The function performs only the arithmetic and does not validate rates, currencies,
+discounts, cached-token pricing, or model names.
 
 ## Trace execution
 
@@ -226,7 +233,7 @@ Output:
 None
 ```
 
-Token totals cover only the calls whose provider reported usage. The total here
+Token totals cover only the calls whose provider reported usage, so the total here
 is `None`, not zero, because `MockProvider` reports none. To add a cost estimate,
 pass both `input_rate` and `output_rate` to `summary()`. The per-call records are
 in `collector.records`.

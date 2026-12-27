@@ -96,8 +96,8 @@ asyncio.run(main())
 ## Cost characteristics
 
 - **`O(num_samples)` LLM calls**, which are issued concurrently up to
-  `max_concurrency`. Provider queuing and rate limits still affect the elapsed
-  time.
+  `max_concurrency`, although provider queuing and rate limits still affect the
+  elapsed time.
 - **Retries count as new attempts.** Call budgets are enforced strictly within
   one asyncio event loop, and token budgets are pre-dispatch checks. See
   [Execution controls](../guides/execution-controls.md#call-and-token-budgets).
@@ -114,7 +114,7 @@ asyncio.run(main())
 
 ## Tips
 
-- **Whitespace is normalized for voting** (`re.sub(r"\s+", " ", text.strip())`), so responses that differ only in whitespace count as identical. The function returns the original (un-normalized) winning string.
+- **Whitespace is normalized for voting** (`re.sub(r"\s+", " ", text.strip())`), so responses that differ only in whitespace count as identical, and the function returns the original (un-normalized) winning string.
 - Choose a `temperature` that suits the endpoint and the task. Greater variation can expose
   disagreement between samples, but it can also leave no clear winner.
 - **Constrain the answer space** in the prompt ("answer with exactly one of: …"), because free-form responses rarely produce a clean vote.

@@ -5,6 +5,9 @@ ExecutionKit requires Python 3.11 or newer, and CI tests Python 3.11, 3.12, and
 
 ## Create an environment
 
+A virtual environment keeps ExecutionKit and any extras you add separate from the
+other Python packages on your machine:
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate          # PowerShell: .\.venv\Scripts\Activate.ps1
@@ -26,6 +29,8 @@ python -c "import executionkit; print(executionkit.__version__)"
 ```
 
 ## Optional extras
+
+Each extra adds one capability, so install only the ones your application uses:
 
 | Extra | Install command | Adds |
 |---|---|---|
@@ -60,8 +65,9 @@ cd executionkit
 python -m pip install -e ".[dev,docs]" pip-audit
 ```
 
-Before you send a change, see [Contributing](../contributing.md) for the checks
-to run.
+This installs the package in editable mode, so your edits take effect without
+reinstalling. Before you send a change, see [Contributing](../contributing.md) for
+the checks to run.
 
 ## Next
 

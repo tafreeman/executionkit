@@ -125,7 +125,8 @@ result = await refine_loop(
 - **Up to `2 × (1 + max_iterations)` LLM calls** with the default evaluator
   (one generation and one evaluation per round). A custom evaluator that does
   not call the LLM halves this number.
-- **Sequential.** Each iteration depends on the previous response.
+- **Sequential.** Each iteration depends on the previous response, so iterations
+  cannot run in parallel.
 - **Best-result tracking.** The returned `value` is always the highest-scoring
   response observed, even if a later iteration regressed.
 - **Budgets.** `max_cost` is checked before every call. A successful response

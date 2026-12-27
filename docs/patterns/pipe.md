@@ -6,7 +6,7 @@ tags:
 
 # Pipe (Composition)
 
-`pipe()` chains patterns into a sequence. Each step's `value` is converted to a string and used as the prompt for the next. Costs accumulate, and an optional shared `max_budget` is forwarded to every step as `max_cost=`.
+`pipe()` chains patterns into a sequence, converting each step's `value` to a string and using it as the prompt for the next step. Costs accumulate across the chain, and an optional shared `max_budget` is forwarded to every step as `max_cost=`.
 
 ## When to use / when not to use
 
