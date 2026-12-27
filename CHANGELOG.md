@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The MCP server also answers clients on revision `2026-07-28`, which has no
+  handshake. Clients that open with `initialize` see no change (ADR-017).
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

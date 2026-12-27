@@ -132,14 +132,11 @@ class TestHandshake:
         assert PROTOCOL_VERSION == "2025-11-25"
 
     async def test_handshake_free_revisions_are_not_advertised(self) -> None:
-        """``2026-07-28`` and later must never enter the accepted set.
+        """``initialize`` must never agree on ``2026-07-28`` or later.
 
-        That revision removed the ``initialize`` handshake, moved the protocol
-        version into per-request ``_meta``, and made ``server/discover`` and
-        ``UnsupportedProtocolVersionError`` mandatory for servers. None of that
-        is implemented here, so accepting the string would be a false capability
-        claim to every peer that negotiates with this server. This test fails
-        the moment someone bumps the constant without building that surface.
+        That revision has no ``initialize``, so agreeing to it in a handshake
+        would promise a protocol that this exchange is not. Requests that use
+        it are covered in ``test_mcp_stateless.py``.
         """
         assert "2026-07-28" not in SUPPORTED_PROTOCOL_VERSIONS
         assert all(revision < "2026-01-01" for revision in SUPPORTED_PROTOCOL_VERSIONS)
@@ -566,13 +563,13 @@ class TestPreInitializeGating:
     async def test_server_discover_probe_errors_so_modern_clients_fall_back(
         self,
     ) -> None:
-        """A handshake-free client's opening probe must fail, and fail loudly.
+        """A probe that names no revision must fail, and fail loudly.
 
-        MCP tells a ``2026-07-28`` client to probe with ``server/discover`` and
-        read any unrecognized error as "this is a handshake-era server, fall
-        back to ``initialize``". Answering the probe with a JSON-RPC error is
-        therefore the correct behavior, not a gap — but it only works if the
-        server actually answers instead of hanging or staying silent.
+        MCP tells a client without a handshake to probe with
+        ``server/discover`` and to read any unrecognized error as "fall back
+        to ``initialize``". A probe with no revision in ``_meta`` breaks the
+        ``2026-07-28`` rules, so the fallback is the right outcome, but it only
+        works if the server answers instead of hanging or staying silent.
         """
         server = MCPServer(provider_factory=lambda: None)
         response = await server.handle_message(

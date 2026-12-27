@@ -4,12 +4,12 @@ The protocol surface is deliberately small and correct:
 
 * **Transport** — stdio only: newline-delimited JSON-RPC 2.0 messages read from
   stdin and written to stdout, UTF-8. One JSON object per line.
-* **Handshake** — ``initialize`` (negotiate ``protocolVersion``; advertise only
-  the ``tools`` capability) followed by the ``notifications/initialized``
-  notification. This is the *handshake-based* ("legacy") MCP era, up to and
-  including revision ``2025-11-25``; the handshake-free ``2026-07-28`` era is
-  not implemented — see
-  :data:`~executionkit.mcp._constants.SUPPORTED_PROTOCOL_VERSIONS`.
+* **Handshake** — up to revision ``2025-11-25``, ``initialize`` (negotiate
+  ``protocolVersion``; advertise only the ``tools`` capability) followed by the
+  ``notifications/initialized`` notification.
+* **No handshake** — a request whose ``_meta`` names a protocol version is
+  served on its own, as revision ``2026-07-28`` requires. ``server/discover``
+  says what the server supports. See ADR-017.
 * **Tools** — ``tools/list`` returns JSON-Schema tool definitions; ``tools/call``
   executes a tool and returns an MCP ``content`` result. Tool-level failures are
   returned as ``isError: True`` results (not JSON-RPC errors); malformed frames
@@ -38,11 +38,17 @@ from executionkit.mcp._constants import (
     INVALID_PARAMS,
     INVALID_REQUEST,
     JSONRPC_VERSION,
+    LIST_TTL_MS,
+    META_CLIENT_CAPABILITIES,
+    META_PROTOCOL_VERSION,
+    META_SERVER_INFO,
     METHOD_NOT_FOUND,
     PARSE_ERROR,
     PROTOCOL_VERSION,
     SERVER_NAME,
+    STATELESS_PROTOCOL_VERSION,
     SUPPORTED_PROTOCOL_VERSIONS,
+    UNSUPPORTED_PROTOCOL_VERSION,
 )
 from executionkit.mcp.tools import (
     ProviderFactory,
@@ -76,6 +82,11 @@ def _result_response(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": JSONRPC_VERSION, "id": request_id, "result": result}
 
 
+def _server_info() -> dict[str, Any]:
+    """Return the name and version that the server reports about itself."""
+    return {"name": SERVER_NAME, "version": executionkit.__version__}
+
+
 def _negotiate_protocol_version(requested: Any) -> str:
     """Return the protocol version to report back to the client.
 
@@ -86,10 +97,9 @@ def _negotiate_protocol_version(requested: Any) -> str:
     so refusing the handshake here would only remove its chance to make it.
 
     A client proposing a handshake-free revision (``2026-07-28`` or later) lands
-    in the fallback branch and is answered with the newest legacy revision this
-    server actually implements. That is the honest answer: this server speaks
-    the ``initialize`` era, and a request that reached this function arrived as
-    an ``initialize`` frame, which the modern era does not define.
+    in the fallback branch and is answered with the newest handshake revision,
+    because its request arrived as an ``initialize`` frame, which those
+    revisions do not define.
     """
     if isinstance(requested, str) and requested in SUPPORTED_PROTOCOL_VERSIONS:
         return requested
@@ -138,10 +148,7 @@ class MCPServer:
             # Advertise ONLY the tools capability — resources/prompts/sampling
             # are intentionally not implemented.
             "capabilities": {"tools": {}},
-            "serverInfo": {
-                "name": SERVER_NAME,
-                "version": executionkit.__version__,
-            },
+            "serverInfo": _server_info(),
         }
         return _result_response(request_id, result)
 
@@ -192,6 +199,61 @@ class MCPServer:
             )
         return _result_response(request_id, _tool_success_content(text))
 
+    async def _handle_stateless(
+        self,
+        request_id: Any,
+        method: str,
+        params: dict[str, Any],
+        meta: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Serve one request that names its own protocol version in *meta*.
+
+        Nothing is remembered between requests, so a client with a handshake
+        and one without can use the same process.
+        """
+        requested = meta[META_PROTOCOL_VERSION]
+        supported = sorted(
+            {STATELESS_PROTOCOL_VERSION, *SUPPORTED_PROTOCOL_VERSIONS}, reverse=True
+        )
+        if requested != STATELESS_PROTOCOL_VERSION:
+            response = _error_response(
+                request_id, UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version"
+            )
+            response["error"]["data"] = {
+                "supported": supported,
+                "requested": requested,
+            }
+            return response
+        if not isinstance(meta.get(META_CLIENT_CAPABILITIES), dict):
+            return _error_response(
+                request_id,
+                INVALID_PARAMS,
+                f"Request '_meta' requires an object '{META_CLIENT_CAPABILITIES}'",
+            )
+
+        if method == "server/discover":
+            response = _result_response(
+                request_id,
+                {"supportedVersions": supported, "capabilities": {"tools": {}}},
+            )
+        elif method == "tools/list":
+            response = self._handle_tools_list(request_id)
+        elif method == "tools/call":
+            response = await self._handle_tools_call(request_id, params)
+        else:
+            return _error_response(
+                request_id, METHOD_NOT_FOUND, f"Method not found: '{method}'"
+            )
+
+        if "result" in response:
+            result = response["result"]
+            result["resultType"] = "complete"
+            result["_meta"] = {META_SERVER_INFO: _server_info()}
+            if method != "tools/call":
+                result["ttlMs"] = LIST_TTL_MS
+                result["cacheScope"] = "public"
+        return response
+
     # -- dispatch -----------------------------------------------------------
 
     async def handle_message(self, message: Any) -> dict[str, Any] | None:
@@ -235,6 +297,10 @@ class MCPServer:
         # Notifications: never respond. Unknown notifications are ignored.
         if is_notification:
             return None
+
+        meta = params.get("_meta")
+        if isinstance(meta, dict) and META_PROTOCOL_VERSION in meta:
+            return await self._handle_stateless(request_id, method, params, meta)
 
         # MCP handshake gating: before a successful `initialize`, only
         # `initialize` itself and `ping` are served.

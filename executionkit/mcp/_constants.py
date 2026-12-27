@@ -71,24 +71,36 @@ SUPPORTED_PROTOCOL_VERSIONS: Final[frozenset[str]] = frozenset(
         PROTOCOL_VERSION,
     }
 )
-"""Protocol versions the server will accept if a client proposes one of them.
+"""Handshake versions the server will accept if a client proposes one of them.
 
-Deliberately *not* listed: ``2026-07-28`` and later. That revision removed the
-``initialize`` handshake and the session concept entirely — every request instead
-carries its own version in ``_meta["io.modelcontextprotocol/protocolVersion"]``,
-servers **MUST** implement the ``server/discover`` RPC, and an unsupported
-version **MUST** be rejected with ``UnsupportedProtocolVersionError`` (code
-``-32022``) listing the versions the server does support. This server implements
-none of that, so accepting the string would advertise a capability it does not
-have to every peer that negotiates with it. Adding ``2026-07-28`` means
-implementing that surface, not widening this set.
+Deliberately *not* listed: ``2026-07-28``. An ``initialize`` request can never
+name it, because that revision has no ``initialize``. See
+:data:`STATELESS_PROTOCOL_VERSION`.
+"""
 
-Note that a "modern" (2026-07-28) client probing this server behaves correctly
-anyway: the spec tells such a client to send ``server/discover`` first and treat
-*any* unrecognised error as proof of a legacy server. This server answers that
-probe with a JSON-RPC error and refuses to serve ``tools/call`` before
-``initialize``, which is exactly the deterministic legacy signal the probe looks
-for.
+STATELESS_PROTOCOL_VERSION: Final[str] = "2026-07-28"
+"""The revision this server also speaks without a handshake (ADR-017).
+
+There is no session: every request names the revision it uses in ``_meta``, so
+that key decides how a request is served.
+"""
+
+UNSUPPORTED_PROTOCOL_VERSION: Final[int] = -32022
+"""A request names a revision that this server does not implement."""
+
+META_PROTOCOL_VERSION: Final[str] = "io.modelcontextprotocol/protocolVersion"
+"""``_meta`` key: the revision a request uses. Required by ``2026-07-28``."""
+
+META_CLIENT_CAPABILITIES: Final[str] = "io.modelcontextprotocol/clientCapabilities"
+"""``_meta`` key: what the client can do. Required by ``2026-07-28``."""
+
+META_SERVER_INFO: Final[str] = "io.modelcontextprotocol/serverInfo"
+"""``_meta`` key: the server's name and version, in each result."""
+
+LIST_TTL_MS: Final[int] = 3_600_000
+"""How long a client may reuse a list, in milliseconds.
+
+The tool list is fixed while the process runs, so an hour is a safe hint.
 """
 
 # ---------------------------------------------------------------------------
