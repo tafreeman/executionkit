@@ -248,11 +248,16 @@ def test_missing_usage_is_not_reported_as_zero_tokens(clean_spans: Any) -> None:
 
 
 @pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")
-def test_a_failed_call_names_the_error_type(clean_spans: Any) -> None:
+def test_a_failed_call_names_the_error_type_and_not_its_message(
+    clean_spans: Any,
+) -> None:
+    """A provider's error text can quote the prompt."""
     with pytest.raises(TimeoutError), llm_span("any-model"):
-        raise TimeoutError
+        raise TimeoutError("SECRET QUESTION")
     (finished,) = clean_spans.get_finished_spans()
     assert finished.attributes["error.type"] == "TimeoutError"
+    assert not finished.status.is_ok
+    assert "SECRET" not in finished.to_json()
 
 
 @pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")

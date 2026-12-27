@@ -185,13 +185,21 @@ def llm_span(model: str, provider_name: str = "openai") -> Generator[Any, None, 
         _GEN_AI_REQUEST_MODEL: model,
         "llm.model": model,
     }
+    # The two defaults turned off here would export the exception's message and
+    # traceback, and a provider's error text can quote the prompt.
     with tracer.start_as_current_span(
-        LLM_CALL_SPAN_NAME, kind=otel_trace.SpanKind.CLIENT, attributes=attributes
+        LLM_CALL_SPAN_NAME,
+        kind=otel_trace.SpanKind.CLIENT,
+        attributes=attributes,
+        record_exception=False,
+        set_status_on_exception=False,
     ) as span:
         try:
             yield span
         except Exception as exc:
-            span.set_attribute(_ERROR_TYPE, type(exc).__qualname__)
+            error_type = type(exc).__qualname__
+            span.set_attribute(_ERROR_TYPE, error_type)
+            span.set_status(otel_trace.StatusCode.ERROR, error_type)
             raise
 
 
