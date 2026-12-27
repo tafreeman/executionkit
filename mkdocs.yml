@@ -145,6 +145,7 @@ nav:
           - Message Batches: adr/014-message-batches.md
           - React Loop Tool Sandbox: adr/015-react-loop-tool-sandbox.md
           - Claude Agent SDK Transport: adr/016-claude-agent-sdk-transport.md
+          - MCP Stateless Revision: adr/017-mcp-stateless-revision.md
       - Changelog: changelog.md
       - Contributing: contributing.md
       - License: license.md

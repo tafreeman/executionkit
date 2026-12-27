@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-07-02
 - Updated: 2026-08-09
+- Amended by: [ADR-017](017-mcp-stateless-revision.md), which adds `2026-07-28`
 
 ## Context
 
