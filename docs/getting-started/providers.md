@@ -23,8 +23,14 @@ completions.
 cannot turn either one off. A model that rejects one of them answers with HTTP
 400, which raises `PermanentError`. OpenAI's o-series is one example, because it
 [does not accept `max_tokens`](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
-To use such a model, go through a gateway that drops the field or write a
-[custom provider](#custom-provider).
+Another is `gpt-6-luna`, the
+[listed replacement](https://developers.openai.com/api/docs/deprecations) for
+`gpt-4o-mini`, which OpenAI shuts down on 2027-01-14. It
+[reasons at `medium` effort by default](https://developers.openai.com/api/docs/models/gpt-6-luna),
+and OpenAI says to
+[remove `temperature`](https://developers.openai.com/api/docs/guides/deployment-checklist)
+unless the effort is `none`. To use such a model, go through a gateway that drops
+the field or write a [custom provider](#custom-provider).
 
 ## OpenAI
 

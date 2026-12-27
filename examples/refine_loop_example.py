@@ -3,8 +3,11 @@
 Shows the default LLM-based evaluator and a custom evaluator function.
 Demonstrates score_history and converged metadata.
 
-Run:
-    OPENAI_API_KEY=sk-... python examples/refine_loop_example.py
+Set OPENAI_API_KEY and OPENAI_MODEL, then run:
+    python examples/refine_loop_example.py
+
+Every request carries temperature and max_tokens, so choose a model that accepts
+both (see docs/getting-started/providers.md).
 """
 
 import asyncio
@@ -78,7 +81,7 @@ async def main() -> None:
     async with Provider(
         base_url="https://api.openai.com/v1",
         api_key=os.environ["OPENAI_API_KEY"],
-        model="gpt-4o-mini",
+        model=os.environ["OPENAI_MODEL"],
     ) as provider:
         await default_evaluator_example(provider)
         await custom_evaluator_example(provider)
