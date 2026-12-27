@@ -4,8 +4,11 @@ Demonstrates Tool definitions, the think-act-observe cycle, and
 tool_calls_made / rounds metadata. Uses a calculator tool and a
 mock weather lookup tool — no external services required.
 
-Run:
-    OPENAI_API_KEY=sk-... python examples/react_tool_use.py
+Set OPENAI_API_KEY and OPENAI_MODEL, then run:
+    python examples/react_tool_use.py
+
+Every request carries temperature and max_tokens, so choose a model that accepts
+both (see docs/getting-started/providers.md).
 """
 
 import ast
@@ -178,7 +181,7 @@ async def main() -> None:
     async with Provider(
         base_url="https://api.openai.com/v1",
         api_key=os.environ["OPENAI_API_KEY"],
-        model="gpt-4o-mini",
+        model=os.environ["OPENAI_MODEL"],
     ) as provider:
         # Provider supports tool calling; cast to the narrower protocol the
         # tool-calling examples annotate against.
