@@ -7,6 +7,12 @@ If ``opentelemetry-api`` is installed (``pip install executionkit[otel]``),
 package is absent, the function returns a no-op context manager and does not
 import OpenTelemetry.
 
+Spans carry the OpenTelemetry GenAI attribute names, as
+``semantic-conventions-genai`` v0.1.0 defines them. Those conventions have
+Development status, so a name can still change; every name this package uses is
+a constant below. The older ``llm.*`` names are deprecated but still set. No
+prompt or response text goes on a span.
+
 Trace payload schema
 --------------------
 :func:`~executionkit.patterns.base.checked_complete` and
@@ -93,6 +99,21 @@ _OTEL_AVAILABLE: bool = _importlib_util.find_spec("opentelemetry") is not None
 LLM_CALL_SPAN_NAME = "llm.call"
 
 # ---------------------------------------------------------------------------
+# GenAI attribute names, from semantic-conventions-genai v0.1.0:
+# https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0
+# When you move to another version, change the names here and the version in
+# docs/guides/execution-controls.md.
+# ---------------------------------------------------------------------------
+
+_GEN_AI_OPERATION_NAME = "gen_ai.operation.name"
+_GEN_AI_PROVIDER_NAME = "gen_ai.provider.name"
+_GEN_AI_REQUEST_MODEL = "gen_ai.request.model"
+_GEN_AI_RESPONSE_MODEL = "gen_ai.response.model"
+_GEN_AI_USAGE_INPUT_TOKENS = "gen_ai.usage.input_tokens"
+_GEN_AI_USAGE_OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
+_ERROR_TYPE = "error.type"
+
+# ---------------------------------------------------------------------------
 # TraceEvent / emit_trace — unchanged public API
 # ---------------------------------------------------------------------------
 
@@ -127,7 +148,7 @@ async def emit_trace(trace: TraceCallback | None, event: TraceEvent) -> None:
 
 
 @contextmanager
-def llm_span(model: str) -> Generator[Any, None, None]:
+def llm_span(model: str, provider_name: str = "openai") -> Generator[Any, None, None]:
     """Context manager that wraps a single LLM call in an OTel span.
 
     When ``opentelemetry-api`` is **not** installed the context manager is a
@@ -142,7 +163,10 @@ def llm_span(model: str) -> Generator[Any, None, None]:
             record_llm_span_attributes(span, model, response)
 
     Args:
-        model: The model identifier string (e.g. ``"gpt-4o"``).
+        model: The model that the call asks for.
+        provider_name: The ``gen_ai.provider.name`` value. The default names the
+            API that the call speaks, so an endpoint that is compatible with
+            OpenAI is ``"openai"`` whoever runs it.
 
     Yields:
         An OTel ``Span`` when the SDK is available, ``None`` otherwise.
@@ -155,9 +179,20 @@ def llm_span(model: str) -> Generator[Any, None, None]:
     from opentelemetry import trace as otel_trace
 
     tracer = otel_trace.get_tracer("executionkit")
-    with tracer.start_as_current_span(LLM_CALL_SPAN_NAME) as span:
-        span.set_attribute("llm.model", model)
-        yield span
+    attributes = {
+        _GEN_AI_OPERATION_NAME: "chat",
+        _GEN_AI_PROVIDER_NAME: provider_name,
+        _GEN_AI_REQUEST_MODEL: model,
+        "llm.model": model,
+    }
+    with tracer.start_as_current_span(
+        LLM_CALL_SPAN_NAME, kind=otel_trace.SpanKind.CLIENT, attributes=attributes
+    ) as span:
+        try:
+            yield span
+        except Exception as exc:
+            span.set_attribute(_ERROR_TYPE, type(exc).__qualname__)
+            raise
 
 
 def record_llm_span_attributes(
@@ -166,6 +201,7 @@ def record_llm_span_attributes(
     input_tokens: int,
     output_tokens: int,
     cost_usd: float | None = None,
+    response_model: str | None = None,
 ) -> None:
     """Set standard LLM attributes on an active OTel span.
 
@@ -174,10 +210,12 @@ def record_llm_span_attributes(
 
     Attributes set:
 
-    * ``llm.model`` — already set by :func:`llm_span`; repeated here for
-      completeness if callers construct spans themselves.
-    * ``llm.input_tokens`` — prompt / input token count.
-    * ``llm.output_tokens`` — completion / output token count.
+    * ``gen_ai.usage.input_tokens`` and ``gen_ai.usage.output_tokens`` — token
+      counts; **omitted** when both are zero, because then the provider
+      reported no usage.
+    * ``gen_ai.response.model`` — the model that answered, when it is known.
+    * ``llm.model``, ``llm.input_tokens`` and ``llm.output_tokens`` — the older
+      names, deprecated.
     * ``cost_usd`` — estimated dollar cost; **omitted** when ``None`` so we
       never emit a fabricated value when no rate table is available.
 
@@ -188,6 +226,7 @@ def record_llm_span_attributes(
         input_tokens: Number of input (prompt) tokens consumed.
         output_tokens: Number of output (completion) tokens produced.
         cost_usd: Optional pre-computed cost in USD.  Pass ``None`` to omit.
+        response_model: The model that the provider says answered.
     """
     if span is None:
         return
@@ -198,6 +237,11 @@ def record_llm_span_attributes(
     if hasattr(span, "is_recording") and not span.is_recording():
         return
 
+    if input_tokens or output_tokens:
+        span.set_attribute(_GEN_AI_USAGE_INPUT_TOKENS, input_tokens)
+        span.set_attribute(_GEN_AI_USAGE_OUTPUT_TOKENS, output_tokens)
+    if response_model:
+        span.set_attribute(_GEN_AI_RESPONSE_MODEL, response_model)
     span.set_attribute("llm.model", model)
     span.set_attribute("llm.input_tokens", input_tokens)
     span.set_attribute("llm.output_tokens", output_tokens)

@@ -22,7 +22,7 @@ from executionkit.observability import (
     llm_span,
     record_llm_span_attributes,
 )
-from executionkit.provider import LLMResponse
+from executionkit.provider import LLMResponse, Provider
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -202,6 +202,57 @@ def test_llm_span_includes_cost_usd_when_provided(clean_spans: Any) -> None:
     assert len(spans) == 1
     attrs = spans[0].attributes or {}
     assert attrs.get("cost_usd") == pytest.approx(0.0012)
+
+
+@pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")
+async def test_a_model_call_carries_the_standard_attributes(
+    clean_spans: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tools that read the OpenTelemetry GenAI names see the call, and nothing
+    that the user or the model wrote."""
+
+    async def answer(*_: Any) -> dict[str, Any]:
+        return {
+            "model": "served-model",
+            "choices": [{"message": {"content": "SECRET ANSWER"}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+        }
+
+    monkeypatch.setattr(Provider, "_post", answer)
+    question = [{"role": "user", "content": "SECRET QUESTION"}]
+    async with Provider("https://api.example.com/v1", "default-model") as provider:
+        await provider.complete(question, model="asked-model")
+
+    (span,) = clean_spans.get_finished_spans()
+    attributes = dict(span.attributes)
+    assert {k: v for k, v in attributes.items() if k.startswith("gen_ai.")} == {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "openai",
+        "gen_ai.request.model": "asked-model",
+        "gen_ai.response.model": "served-model",
+        "gen_ai.usage.input_tokens": 7,
+        "gen_ai.usage.output_tokens": 3,
+    }
+    # The older names stay while readers move over.
+    assert attributes["llm.model"] == "asked-model"
+    assert attributes["llm.input_tokens"] == 7
+    assert "SECRET" not in str(attributes)
+
+
+@pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")
+def test_missing_usage_is_not_reported_as_zero_tokens(clean_spans: Any) -> None:
+    with llm_span("any-model") as span:
+        record_llm_span_attributes(span, "any-model", 0, 0)
+    (finished,) = clean_spans.get_finished_spans()
+    assert not [k for k in finished.attributes if k.startswith("gen_ai.usage.")]
+
+
+@pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")
+def test_a_failed_call_names_the_error_type(clean_spans: Any) -> None:
+    with pytest.raises(TimeoutError), llm_span("any-model"):
+        raise TimeoutError
+    (finished,) = clean_spans.get_finished_spans()
+    assert finished.attributes["error.type"] == "TimeoutError"
 
 
 @pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")

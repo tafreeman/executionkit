@@ -6,6 +6,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- OpenTelemetry spans for model calls carry the standard `gen_ai.*` attributes,
+  as defined in the GenAI conventions v0.1.0. A failed call also sets
+  `error.type`.
+
+### Deprecated
+
+- The span attributes `llm.model`, `llm.input_tokens` and `llm.output_tokens`.
+  They stay until at least 0.7.0.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
