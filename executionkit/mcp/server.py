@@ -29,11 +29,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sys
 from typing import TYPE_CHECKING, Any
 
 import executionkit
 from executionkit.mcp._constants import (
+    DEFAULT_MAX_CONCURRENT_REQUESTS,
     INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
@@ -56,10 +58,21 @@ from executionkit.mcp.tools import (
 if TYPE_CHECKING:
     from typing import TextIO
 
+logger = logging.getLogger(__name__)
+
 # Sentinel distinguishing "no id present" (a notification) from a real id whose
 # value happens to be ``None``. JSON-RPC forbids that, but we treat a literal
 # null id as a request needing a response, and an absent id as a notification.
 _NO_ID: Any = object()
+
+
+def _is_initialize_line(raw: str) -> bool:
+    """Return ``True`` when *raw* decodes to a JSON-RPC ``initialize`` request."""
+    try:
+        message = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(message, dict) and message.get("method") == "initialize"
 
 
 def _error_response(request_id: Any, code: int, message: str) -> dict[str, Any]:
@@ -104,7 +117,12 @@ class MCPServer:
     (or ``None`` for notifications); :meth:`serve` drives the stdio loop.
     """
 
-    def __init__(self, provider_factory: ProviderFactory | None = None) -> None:
+    def __init__(
+        self,
+        provider_factory: ProviderFactory | None = None,
+        *,
+        max_concurrent_requests: int = DEFAULT_MAX_CONCURRENT_REQUESTS,
+    ) -> None:
         """Create a server.
 
         Args:
@@ -113,7 +131,17 @@ class MCPServer:
                 unconfigured. Defaults to
                 :func:`~executionkit.mcp.tools.provider_from_env`. Inject a
                 factory returning a ``MockProvider`` in tests.
+            max_concurrent_requests: Maximum number of post-handshake request
+                tasks allowed to run concurrently in :meth:`serve`. Must be a
+                positive integer. Defaults to
+                :data:`~executionkit.mcp._constants.DEFAULT_MAX_CONCURRENT_REQUESTS`.
         """
+        if (
+            not isinstance(max_concurrent_requests, int)
+            or isinstance(max_concurrent_requests, bool)
+            or max_concurrent_requests < 1
+        ):
+            raise ValueError("max_concurrent_requests must be a positive integer")
         # Memoize only the default env factory: each Provider it builds may own
         # an httpx.AsyncClient (with the executionkit[httpx] extra installed),
         # so constructing one per tools/call would leak clients. An injected
@@ -123,6 +151,7 @@ class MCPServer:
             if provider_factory is not None
             else _memoize_provider(provider_from_env)
         )
+        self._max_concurrent_requests: int = max_concurrent_requests
         self._initialized: bool = False
 
     # -- request handlers ---------------------------------------------------
@@ -263,10 +292,17 @@ class MCPServer:
     async def serve(self, reader: TextIO, writer: TextIO) -> None:
         """Run the newline-delimited JSON-RPC loop over *reader*/*writer*.
 
-        Reads one JSON object per line from *reader* until EOF. Each line is
-        parsed, decoded, and dispatched; any response is written to *writer* as
-        a single line and flushed. A line that is not valid JSON yields a
-        JSON-RPC parse error (id ``null``) rather than terminating the loop.
+        Reads one JSON object per line from *reader* until EOF. Pre-handshake
+        and ``initialize`` lines execute inline so ``self._initialized`` updates
+        before the next pipelined line is read; post-handshake lines are
+        dispatched as bounded :class:`asyncio.Task` instances (capped by
+        ``max_concurrent_requests``) so fast requests (``ping``, ``tools/list``)
+        and concurrent ``tools/call`` invocations do not stall behind a slow
+        tool call. All writes to *writer* are serialized by a single
+        :class:`asyncio.Lock` so concurrent tasks never interleave partial JSON
+        lines. On EOF, all in-flight tasks are drained before returning; if
+        :meth:`serve` is cancelled, all in-flight tasks are cancelled and
+        awaited before re-raising.
 
         *reader* and *writer* are blocking text streams (e.g. ``sys.stdin`` /
         ``sys.stdout``); the blocking ``readline``/``write`` calls are moved off
@@ -275,16 +311,53 @@ class MCPServer:
         This thread-based approach is portable to Windows, where wrapping the
         standard stdio handles in asyncio pipe transports is not supported.
         """
-        while True:
-            line = await asyncio.to_thread(reader.readline)
-            if not line:
-                break
-            stripped = line.strip()
-            if not stripped:
-                continue
-            response = await self._process_line(stripped)
+        semaphore = asyncio.Semaphore(self._max_concurrent_requests)
+        write_lock = asyncio.Lock()
+        in_flight: set[asyncio.Task[None]] = set()
+
+        async def _handle_and_write(raw: str) -> None:
+            response = await self._process_line(raw)
             if response is not None:
-                await asyncio.to_thread(self._write_message, writer, response)
+                async with write_lock:
+                    await asyncio.to_thread(self._write_message, writer, response)
+
+        def _on_task_done(done_task: asyncio.Task[None]) -> None:
+            in_flight.discard(done_task)
+            semaphore.release()
+            if done_task.cancelled():
+                return
+            exc = done_task.exception()
+            if exc is not None:
+                logger.error("Unhandled exception in MCP request task", exc_info=exc)
+
+        try:
+            while True:
+                line = await asyncio.to_thread(reader.readline)
+                if not line:
+                    break
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                if not self._initialized or _is_initialize_line(stripped):
+                    await _handle_and_write(stripped)
+                    continue
+                await semaphore.acquire()
+                try:
+                    task = asyncio.create_task(_handle_and_write(stripped))
+                except BaseException:
+                    semaphore.release()
+                    raise
+                in_flight.add(task)
+                task.add_done_callback(_on_task_done)
+            if in_flight:
+                await asyncio.gather(*list(in_flight), return_exceptions=True)
+        except BaseException:
+            pending = list(in_flight)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            raise
 
     async def _process_line(self, raw: str) -> dict[str, Any] | None:
         """Decode one raw line into a response dict (or ``None`` for notifications)."""
