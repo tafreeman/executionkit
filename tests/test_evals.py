@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
 from typing import Any
 
 import pytest
@@ -227,6 +229,220 @@ async def test_run_eval_suite_deterministic_requires_all_passed() -> None:
     # No min_accuracy set — accuracy_passed mirrors passed.
     assert report.accuracy_passed is report.passed
     assert report.accuracy_passed is False
+
+
+async def test_run_eval_suite_empty_cases() -> None:
+    from executionkit.evals import run_eval_suite
+
+    report = await run_eval_suite([])
+
+    assert report.results == ()
+    assert report.total == 0
+    assert report.passed is True
+
+
+async def test_run_eval_suite_bounds_concurrency() -> None:
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    active = 0
+    peak = 0
+
+    async def tracked_run() -> str:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+        return "ok"
+
+    cases = [
+        EvalCase(name=f"case-{i}", run=tracked_run, check=lambda v: v == "ok")
+        for i in range(8)
+    ]
+
+    report = await run_eval_suite(cases, max_concurrency=3)
+
+    assert report.passed is True
+    assert report.total == 8
+    assert peak == 3
+
+
+async def test_run_eval_suite_max_concurrency_one_runs_sequentially() -> None:
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    events: list[str] = []
+
+    def make_case(index: int) -> EvalCase:
+        async def run() -> int:
+            events.append(f"start-{index}")
+            await asyncio.sleep(0.005)
+            events.append(f"end-{index}")
+            return index
+
+        return EvalCase(
+            name=f"seq-{index}",
+            run=run,
+            check=lambda v, expected=index: v == expected,
+        )
+
+    report = await run_eval_suite([make_case(i) for i in range(4)], max_concurrency=1)
+
+    assert report.passed is True
+    assert events == [
+        "start-0",
+        "end-0",
+        "start-1",
+        "end-1",
+        "start-2",
+        "end-2",
+        "start-3",
+        "end-3",
+    ]
+
+
+async def test_run_eval_suite_preserves_input_result_order() -> None:
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    delays = [0.05, 0.01, 0.03, 0.0]
+
+    def make_case(index: int, delay: float) -> EvalCase:
+        async def run() -> int:
+            await asyncio.sleep(delay)
+            return index
+
+        return EvalCase(
+            name=f"case-{index}",
+            run=run,
+            check=lambda v, expected=index: v == expected,
+        )
+
+    cases = [make_case(i, d) for i, d in enumerate(delays)]
+    report = await run_eval_suite(cases, max_concurrency=4)
+
+    assert report.passed is True
+    assert [r.name for r in report.results] == [f"case-{i}" for i in range(len(delays))]
+
+
+async def test_run_eval_suite_isolates_case_exceptions() -> None:
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    async def fail() -> str:
+        await asyncio.sleep(0.01)
+        raise RuntimeError("boom")
+
+    async def succeed(value: str) -> str:
+        await asyncio.sleep(0.01)
+        return value
+
+    report = await run_eval_suite(
+        [
+            EvalCase(name="first", run=lambda: succeed("a"), check=lambda v: v == "a"),
+            EvalCase(name="broken", run=fail, check=lambda _: True),
+            EvalCase(name="last", run=lambda: succeed("b"), check=lambda v: v == "b"),
+        ],
+        max_concurrency=3,
+    )
+
+    assert report.passed is False
+    assert report.passed_count == 2
+    assert report.failed_count == 1
+    assert [r.name for r in report.results] == ["first", "broken", "last"]
+    assert report.results[1].passed is False
+    assert report.results[1].reason == "RuntimeError: boom"
+
+
+class _CustomBaseSignal(BaseException):
+    """Non-Exception BaseException for testing propagation through gather_resilient."""
+
+
+@pytest.mark.parametrize(
+    "exc_cls",
+    [asyncio.CancelledError, _CustomBaseSignal],
+)
+async def test_run_eval_suite_propagates_base_exceptions(
+    exc_cls: type[BaseException],
+) -> None:
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    async def raise_signal() -> str:
+        raise exc_cls("stop")
+
+    cases = [
+        EvalCase(name="ok", run=lambda: "ok", check=lambda v: v == "ok"),
+        EvalCase(name="signal", run=raise_signal, check=lambda _: True),
+    ]
+
+    with pytest.raises(exc_cls):
+        await run_eval_suite(cases, max_concurrency=2)
+
+
+@pytest.mark.parametrize(
+    "exc_instance",
+    [KeyboardInterrupt("ctrl-c"), SystemExit(1)],
+)
+async def test_run_eval_suite_reraises_control_flow_signals_from_gather(
+    monkeypatch: pytest.MonkeyPatch,
+    exc_instance: BaseException,
+) -> None:
+    import executionkit.evals as evals_mod
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    async def fake_gather_resilient(
+        coros: list[Any], *, max_concurrency: int = 10
+    ) -> list[Any]:
+        for coro in coros:
+            coro.close()
+        return [exc_instance]
+
+    monkeypatch.setattr(evals_mod, "gather_resilient", fake_gather_resilient)
+
+    cases = [EvalCase(name="signal", run=lambda: "ok", check=lambda v: v == "ok")]
+
+    with pytest.raises(type(exc_instance)):
+        await run_eval_suite(cases, max_concurrency=1)
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1])
+async def test_run_eval_suite_rejects_invalid_max_concurrency(bad_limit: int) -> None:
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    cases = [EvalCase(name="ok", run=lambda: "ok", check=lambda v: v == "ok")]
+
+    with pytest.raises(ValueError, match="max_concurrency must be >= 1"):
+        await run_eval_suite(cases, max_concurrency=bad_limit)
+
+
+async def test_run_eval_suite_concurrent_speedup_over_sequential() -> None:
+    from executionkit._constants import DEFAULT_MAX_CONCURRENCY
+    from executionkit.evals import EvalCase, run_eval_suite
+
+    case_count = 6
+    delay = 0.03
+
+    def make_cases() -> list[EvalCase]:
+        async def delayed() -> str:
+            await asyncio.sleep(delay)
+            return "ok"
+
+        return [
+            EvalCase(name=f"delayed-{i}", run=delayed, check=lambda v: v == "ok")
+            for i in range(case_count)
+        ]
+
+    seq_start = time.perf_counter()
+    seq_report = await run_eval_suite(make_cases(), max_concurrency=1)
+    seq_elapsed = time.perf_counter() - seq_start
+
+    par_start = time.perf_counter()
+    par_report = await run_eval_suite(
+        make_cases(), max_concurrency=DEFAULT_MAX_CONCURRENCY
+    )
+    par_elapsed = time.perf_counter() - par_start
+
+    assert seq_report.passed is True
+    assert par_report.passed is True
+    assert seq_elapsed >= case_count * delay * 0.8
+    assert par_elapsed < seq_elapsed * 0.5
 
 
 @pytest.mark.skipif(

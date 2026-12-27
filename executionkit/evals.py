@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypeAlias
 
+from executionkit._constants import DEFAULT_MAX_CONCURRENCY
+from executionkit.engine.parallel import gather_resilient
 from executionkit.provider import Provider
 
 if TYPE_CHECKING:
@@ -197,8 +199,9 @@ async def run_eval_suite(
     cases: Sequence[EvalCase],
     *,
     min_accuracy: float | None = None,
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
 ) -> EvalReport:
-    """Run eval cases in order and return pass/fail results.
+    """Run eval cases concurrently and return pass/fail results in input order.
 
     Args:
         cases: Eval cases to run.
@@ -209,14 +212,34 @@ async def run_eval_suite(
             number of failures.  Deterministic golden suites should omit this
             parameter so they continue to require 100% pass rate via
             ``report.passed``.
+        max_concurrency: Maximum number of eval cases executed concurrently
+            (defaults to :data:`~executionkit._constants.DEFAULT_MAX_CONCURRENCY`).
+            Pass ``max_concurrency=1`` to opt into strictly sequential execution
+            (for example, when cases share mutable state).
 
     Returns:
-        :class:`EvalReport` with per-case results.  The caller gates on either
-        ``report.passed`` (deterministic) or
-        ``report.accuracy >= min_accuracy`` (live).
+        :class:`EvalReport` with per-case results in the same order as
+        ``cases``.  The caller gates on either ``report.passed`` (deterministic)
+        or ``report.accuracy >= min_accuracy`` (live).
     """
+    coros = [_run_case(case) for case in cases]
+    try:
+        raw_results = await gather_resilient(coros, max_concurrency=max_concurrency)
+    except ValueError:
+        for coro in coros:
+            coro.close()
+        raise
+
+    results: list[EvalResult] = []
+    for item in raw_results:
+        if isinstance(item, BaseException):
+            # Control-flow signals (CancelledError, KeyboardInterrupt,
+            # SystemExit) must propagate rather than be swallowed into a report.
+            raise item
+        results.append(item)
+
     return EvalReport(
-        results=tuple([await _run_case(case) for case in cases]),
+        results=tuple(results),
         min_accuracy=min_accuracy,
     )
 

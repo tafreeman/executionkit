@@ -71,8 +71,8 @@ async def test_judge_calibration_good_beats_poor() -> None:
         pytest.skip("live eval disabled")
 
     # Shared dict populated sequentially by the first two eval cases.
-    # run_eval_suite executes cases in order, so the ordering case safely reads
-    # from this dict after both score cases have run.
+    # run_eval_suite is called with max_concurrency=1 below so both score cases
+    # complete before the ordering case reads from this dict.
     scores: dict[str, float] = {}
 
     async def run_good() -> float:
@@ -145,7 +145,7 @@ async def test_judge_calibration_good_beats_poor() -> None:
         ),
     ]
 
-    report = await run_eval_suite(cases)
+    report = await run_eval_suite(cases, max_concurrency=1)
 
     if not report.passed:
         failure_lines = [f"  {f.name}: {f.reason}" for f in report.failures]
