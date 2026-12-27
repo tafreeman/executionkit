@@ -22,6 +22,7 @@ alternative not chosen.
 | [ADR-014](014-message-batches.md) | Keep Anthropic batches separate from live patterns. | Accepted | 2026-07-03 |
 | [ADR-015](015-react-loop-tool-sandbox.md) | Enforce a bounded tool-execution contract. | Accepted | 2026-07-03 |
 | [ADR-016](016-claude-agent-sdk-transport.md) | Reach a Claude subscription through the Agent SDK, in an extra. | Accepted | 2026-08-19 |
+| [ADR-017](017-mcp-stateless-revision.md) | Serve MCP revision 2026-07-28 next to the handshake. | Accepted | 2026-12-27 |
 
 New records use the next number and the same four-section structure. Do not
 rewrite an old decision to hide a replacement. Mark it superseded and link to

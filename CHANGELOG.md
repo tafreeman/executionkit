@@ -8,6 +8,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The MCP server also answers clients on revision `2026-07-28`, which has no
+  handshake. Clients that open with `initialize` see no change (ADR-017).
 - OpenTelemetry spans for model calls carry the standard `gen_ai.*` attributes,
   as defined in the GenAI conventions v0.1.0. A failed call also sets
   `error.type`.

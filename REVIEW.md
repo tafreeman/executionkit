@@ -14,7 +14,7 @@ ExecutionKit is an async Python library of LLM call patterns (consensus, refine 
 - `react_loop` validates before running a tool: duplicate names, per-round call cap, schema, approval, timeout, truncated output, redacted trace args — `executionkit/patterns/`, ADR-015. Checked: `tests/patterns/`.
 - Value types are frozen and metadata is a read-only mapping (`MappingProxyType`) — `executionkit/types.py`. Checked: `tests/test_types.py`.
 - `executionkit.patterns.base._TrackedProvider` keeps the shape agentic-runtime-platform imports — Checked: `tests/test_arp_consumer_contract.py`.
-- The MCP server is stdio only, exposes bounded tools, and stops at protocol `2025-11-25` — `executionkit/mcp/`, ADR-012. Checked: `tests/mcp/`.
+- The MCP server is stdio only, exposes bounded tools, and serves the handshake revisions and `2026-07-28` — `executionkit/mcp/`, ADR-012, ADR-017. Checked: `tests/mcp/`.
 - Cost uses caller-supplied rates; no price table is bundled — `executionkit/cost.py`, ADR-005. Checked: `tests/test_types.py`.
 - Failure-corpus goldens pass 100%; model-judged evals are advisory only — `tests/eval_failure_cases.py`, ADR-006/013. Checked: `tests/test_eval_failure_corpus.py` in the `ci.yml` `test` job. The Claude-in-CI eval is never a required check.
 

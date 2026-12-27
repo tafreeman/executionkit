@@ -2,8 +2,11 @@
 
 Demonstrates num_samples, temperature, and both VotingStrategy values.
 
-Run:
-    OPENAI_API_KEY=sk-... python examples/consensus_voting.py
+Set OPENAI_API_KEY and OPENAI_MODEL, then run:
+    python examples/consensus_voting.py
+
+Every request carries temperature and max_tokens, so choose a model that accepts
+both (see docs/getting-started/providers.md).
 """
 
 import asyncio
@@ -68,7 +71,7 @@ async def main() -> None:
     async with Provider(
         base_url="https://api.openai.com/v1",
         api_key=os.environ["OPENAI_API_KEY"],
-        model="gpt-4o-mini",
+        model=os.environ["OPENAI_MODEL"],
     ) as provider:
         await majority_example(provider)
         await unanimous_example(provider)

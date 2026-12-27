@@ -64,23 +64,20 @@ and it does not advertise:
 
 ### Protocol revisions
 
-The server recognizes MCP protocol revisions `2024-11-05`, `2025-03-26`,
-`2025-06-18`, and `2025-11-25`, and it prefers `2025-11-25`. When a client
-proposes one of those revisions, the server echoes it back, and it answers any
-other proposal with `2025-11-25`.
+The server works with two kinds of MCP client.
 
-!!! note "New in 0.4.0: 2025-11-25 preference"
-    0.3.0 preferred `2025-06-18`, and 0.4.0 added `2025-11-25` and made it the
-    preferred revision. `2025-06-18` is still recognized.
+A client that opens with the `initialize` handshake can use revision `2024-11-05`,
+`2025-03-26`, `2025-06-18`, or `2025-11-25`. The server echoes the one that the client
+proposes, and it answers any other proposal with `2025-11-25`.
 
-These are the handshake-based revisions, which are built on `initialize` plus
-`notifications/initialized`. The server does **not** implement revision
-`2026-07-28` or later. That revision removed the handshake and requires a
-`server/discover` RPC and per-request versioning, none of which exist here, so
-the server does not accept it. A `2026-07-28` client still falls back safely,
-because it probes with `server/discover`, the server answers with a JSON-RPC error
-and refuses `tools/call` until `initialize` succeeds, and the client treats that
-response as coming from a handshake-era server.
+A client on revision `2026-07-28` sends no handshake. Each of its requests names the
+revision in `_meta`, and the server answers `server/discover`, `tools/list` and
+`tools/call` that way. It answers another version with error `-32022` and the list of
+revisions it supports.
+
+!!! note "Not in 0.5.0"
+    Support for `2026-07-28` was added after 0.5.0. In 0.5.0 and earlier, a client on
+    that revision has to fall back to the handshake.
 
 JSON-RPC parse, request, method, and parameter errors use the standard error codes,
 while tool execution failures use MCP tool results with `isError: true`.
