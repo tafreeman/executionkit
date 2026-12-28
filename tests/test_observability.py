@@ -259,9 +259,10 @@ async def test_a_stream_without_usage_still_names_the_model_that_answered(
 @pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")
 def test_missing_usage_is_not_reported_as_zero_tokens(clean_spans: Any) -> None:
     with llm_span("any-model") as span:
-        record_llm_span_attributes(span, "any-model", 0, 0)
+        record_llm_span_attributes(span, "any-model", 0, 7)
     (finished,) = clean_spans.get_finished_spans()
-    assert not [k for k in finished.attributes if k.startswith("gen_ai.usage.")]
+    assert "gen_ai.usage.input_tokens" not in finished.attributes
+    assert finished.attributes["gen_ai.usage.output_tokens"] == 7
 
 
 @pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")

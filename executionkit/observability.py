@@ -219,8 +219,8 @@ def record_llm_span_attributes(
     Attributes set:
 
     * ``gen_ai.usage.input_tokens`` and ``gen_ai.usage.output_tokens`` — token
-      counts; **omitted** when both are zero, because then the provider
-      reported no usage.
+      counts; each is **omitted** when it is zero, because a missing count
+      reads as zero here.
     * ``gen_ai.response.model`` — the model that answered, when it is known.
     * ``llm.model``, ``llm.input_tokens`` and ``llm.output_tokens`` — the older
       names, deprecated.
@@ -245,8 +245,9 @@ def record_llm_span_attributes(
     if hasattr(span, "is_recording") and not span.is_recording():
         return
 
-    if input_tokens or output_tokens:
+    if input_tokens:
         span.set_attribute(_GEN_AI_USAGE_INPUT_TOKENS, input_tokens)
+    if output_tokens:
         span.set_attribute(_GEN_AI_USAGE_OUTPUT_TOKENS, output_tokens)
     if response_model:
         span.set_attribute(_GEN_AI_RESPONSE_MODEL, response_model)
