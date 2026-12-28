@@ -25,7 +25,12 @@ from executionkit.mcp import server as server_module
 from executionkit.mcp._constants import (
     DEFAULT_MAX_CONCURRENT_REQUESTS,
     INTERNAL_ERROR,
+    INVALID_REQUEST,
+    META_CLIENT_CAPABILITIES,
+    META_PROTOCOL_VERSION,
+    METHOD_NOT_FOUND,
     PARSE_ERROR,
+    STATELESS_PROTOCOL_VERSION,
 )
 from executionkit.mcp.server import MCPServer, serve_stdio
 
@@ -340,6 +345,33 @@ def _consensus_request(request_id: int, prompt: str = "hello") -> dict[str, Any]
     }
 
 
+def _stateless_request(
+    request_id: int,
+    method: str,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    meta = {
+        META_PROTOCOL_VERSION: STATELESS_PROTOCOL_VERSION,
+        META_CLIENT_CAPABILITIES: {},
+    }
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": method,
+        "params": {**(params or {}), "_meta": meta},
+    }
+
+
+def _stateless_consensus_request(
+    request_id: int, prompt: str = "hello"
+) -> dict[str, Any]:
+    return _stateless_request(
+        request_id,
+        "tools/call",
+        {"name": "consensus", "arguments": {"prompt": prompt, "n": 1}},
+    )
+
+
 class TestConcurrentDispatch:
     async def test_fast_requests_complete_before_slow_tool_call(self) -> None:
         loop = asyncio.get_running_loop()
@@ -530,3 +562,149 @@ class TestConcurrentDispatch:
         server = MCPServer(provider_factory=lambda: None)
         assert DEFAULT_MAX_CONCURRENT_REQUESTS >= 1
         assert server._max_concurrent_requests == DEFAULT_MAX_CONCURRENT_REQUESTS
+
+    async def test_stateless_fast_requests_complete_before_slow_tool_call(self) -> None:
+        loop = asyncio.get_running_loop()
+        tool_started = asyncio.Event()
+        release_tool = asyncio.Event()
+        provider = _GatedProvider(
+            started=tool_started, release=release_tool, response="stateless answer"
+        )
+        server = MCPServer(provider_factory=lambda: provider)
+        reader = _QueueReader()
+        writer = _NotifyingWriter(loop)
+
+        serve_task = asyncio.create_task(server.serve(reader, writer))  # type: ignore[arg-type]
+        try:
+            reader.push(_stateless_consensus_request(1, prompt="slow question"))
+            await asyncio.wait_for(tool_started.wait(), timeout=2.0)
+
+            started_fast = time.monotonic()
+            reader.push(_stateless_request(2, "tools/list"))
+            reader.push(_stateless_request(3, "server/discover"))
+
+            fast_responses = [
+                await asyncio.wait_for(writer.lines.get(), timeout=1.0),
+                await asyncio.wait_for(writer.lines.get(), timeout=1.0),
+            ]
+            fast_elapsed = time.monotonic() - started_fast
+
+            # Both fast stateless requests arrived while the slow tool is still blocked.
+            assert not release_tool.is_set()
+            assert {resp["id"] for resp in fast_responses} == {2, 3}
+            assert fast_elapsed < 0.5
+            assert server._initialized is False
+
+            release_tool.set()
+            tool_resp = await asyncio.wait_for(writer.lines.get(), timeout=2.0)
+            assert tool_resp["id"] == 1
+            assert tool_resp["result"]["isError"] is False
+            assert "stateless answer" in tool_resp["result"]["content"][0]["text"]
+            assert tool_resp["result"]["resultType"] == "complete"
+            assert server._initialized is False
+        finally:
+            release_tool.set()
+            reader.close()
+            await asyncio.wait_for(serve_task, timeout=2.0)
+
+    async def test_stateless_parallel_tool_calls_respect_semaphore(self) -> None:
+        delay = 0.08
+        limit = 2
+        count = 6
+        provider = _DelayedProvider(delay=delay, response="bounded-stateless")
+        server = MCPServer(
+            provider_factory=lambda: provider,
+            max_concurrent_requests=limit,
+        )
+        lines = [
+            json.dumps(_stateless_consensus_request(i + 1, f"q{i}"))
+            for i in range(count)
+        ]
+        reader = io.StringIO("\n".join(lines) + "\n")
+        writer = io.StringIO()
+
+        start = time.monotonic()
+        await server.serve(reader, writer)
+        elapsed = time.monotonic() - start
+
+        responses = _lines(writer.getvalue())
+        assert len(responses) == count
+        assert {resp["id"] for resp in responses} == set(range(1, count + 1))
+        assert provider.max_active == limit
+        # Sequential execution would take at least count * delay (0.48s).
+        assert elapsed < count * delay * 0.85
+        assert server._initialized is False
+
+    async def test_mixed_stateless_and_initialize_preserves_session_isolation(
+        self,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        tool_started = asyncio.Event()
+        release_tool = asyncio.Event()
+        provider = _GatedProvider(
+            started=tool_started, release=release_tool, response="mixed answer"
+        )
+        server = MCPServer(provider_factory=lambda: provider)
+        reader = _QueueReader()
+        writer = _NotifyingWriter(loop)
+
+        serve_task = asyncio.create_task(server.serve(reader, writer))  # type: ignore[arg-type]
+        try:
+            # Start a slow stateless tool call; session remains uninitialized.
+            reader.push(_stateless_consensus_request(1, prompt="in-flight"))
+            await asyncio.wait_for(tool_started.wait(), timeout=2.0)
+
+            # A stateless "initialize" is rejected and does not open a session.
+            reader.push(_stateless_request(2, "initialize"))
+            stateless_init = await asyncio.wait_for(writer.lines.get(), timeout=1.0)
+            assert stateless_init["id"] == 2
+            assert stateless_init["error"]["code"] == METHOD_NOT_FOUND
+            assert server._initialized is False
+
+            # A legacy request before handshake is still rejected inline.
+            reader.push({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+            uninit_resp = await asyncio.wait_for(writer.lines.get(), timeout=1.0)
+            assert uninit_resp["id"] == 3
+            assert uninit_resp["error"]["code"] == INVALID_REQUEST
+            assert "initialize" in uninit_resp["error"]["message"]
+            assert server._initialized is False
+
+            # A legacy initialize runs inline while the stateless call is blocked.
+            reader.push(_init_request(4))
+            init_resp = await asyncio.wait_for(writer.lines.get(), timeout=1.0)
+            assert init_resp["id"] == 4
+            assert init_resp["result"]["capabilities"] == {"tools": {}}
+            assert server._initialized is True
+
+            # Subsequent legacy tools/list succeeds with legacy response shape.
+            reader.push({"jsonrpc": "2.0", "id": 5, "method": "tools/list"})
+            legacy_list = await asyncio.wait_for(writer.lines.get(), timeout=1.0)
+            assert legacy_list["id"] == 5
+            assert "tools" in legacy_list["result"]
+            assert "resultType" not in legacy_list["result"]
+
+            # Release the in-flight stateless call and verify it completes cleanly.
+            assert not release_tool.is_set()
+            release_tool.set()
+            tool_resp = await asyncio.wait_for(writer.lines.get(), timeout=2.0)
+            assert tool_resp["id"] == 1
+            assert tool_resp["result"]["isError"] is False
+            assert "mixed answer" in tool_resp["result"]["content"][0]["text"]
+            assert tool_resp["result"]["resultType"] == "complete"
+        finally:
+            release_tool.set()
+            reader.close()
+            await asyncio.wait_for(serve_task, timeout=2.0)
+
+    async def test_non_dict_json_before_initialize_runs_inline_in_order(self) -> None:
+        server = MCPServer(provider_factory=lambda: None)
+        reader = io.StringIO("[1, 2]\n" + json.dumps(_init_request(1)) + "\n")
+        writer = io.StringIO()
+
+        await server.serve(reader, writer)
+
+        responses = _lines(writer.getvalue())
+        assert len(responses) == 2
+        assert responses[0]["error"]["code"] == INVALID_REQUEST
+        assert responses[1]["id"] == 1
+        assert responses[1]["result"]["capabilities"] == {"tools": {}}
