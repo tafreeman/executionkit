@@ -282,14 +282,17 @@ authentication, `api_key`. The optional settings and their defaults are:
 | Setting | Default |
 |---|---|
 | `api_key` | `""` (no auth header is sent) |
-| `default_temperature` | `0.7` |
-| `default_max_tokens` | `4096` |
+| `default_temperature` | `0.7` (`None` omits `temperature` when unset) |
+| `default_max_tokens` | `4096` (`None` omits token limit when unset) |
 | `timeout` | `120.0` seconds |
+| `send_temperature` | `True` (`False` omits `temperature` on every request) |
+| `max_tokens_param` | `"max_tokens"` (`"max_completion_tokens"` or `None`) |
 
 `base_url` must start with `http://` or `https://`, and tool calling and streaming
-work only if the endpoint returns the matching OpenAI-format fields. Every
-request includes `temperature` and `max_tokens`, so a model that rejects either
-field, such as OpenAI's o-series, fails with `PermanentError`. The
+work only if the endpoint returns the matching OpenAI-format fields. For reasoning
+models that reject `temperature` or legacy `max_tokens` (such as OpenAI's o-series
+and `gpt-6-luna`), configure `Provider(..., send_temperature=False, max_tokens_param="max_completion_tokens")`
+(or `max_tokens_param=None`). The
 [provider guide](https://tafreeman.github.io/executionkit/getting-started/providers/)
 has setup for OpenAI, Ollama, vLLM, llama.cpp, Together AI, Groq, and Azure
 OpenAI, and shows how to write your own provider.

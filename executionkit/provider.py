@@ -120,6 +120,9 @@ def _response_model(response: LLMResponse) -> str | None:
     return model if isinstance(model, str) else None
 
 
+_VALID_MAX_TOKENS_PARAMS = frozenset({"max_tokens", "max_completion_tokens", None})
+
+
 @dataclass(frozen=True, slots=True)
 class Provider:
     """HTTP client for OpenAI-compatible chat-completions endpoints.
@@ -131,9 +134,13 @@ class Provider:
     base_url: str
     model: str
     api_key: str = ""
-    default_temperature: float = 0.7
-    default_max_tokens: int = 4096
+    default_temperature: float | None = 0.7
+    default_max_tokens: int | None = 4096
     timeout: float = 120.0
+    send_temperature: bool = True
+    max_tokens_param: Literal["max_tokens", "max_completion_tokens"] | None = (
+        "max_tokens"
+    )
     # supports_tools is Literal[True] for this concrete HTTP client because
     # it always speaks the OpenAI tool-calling wire format.
     supports_tools: Literal[True] = field(default=True, init=False)
@@ -147,6 +154,11 @@ class Provider:
 
     def __post_init__(self) -> None:
         validate_base_url_scheme(self.base_url)
+        if self.max_tokens_param not in _VALID_MAX_TOKENS_PARAMS:
+            raise ValueError(
+                "max_tokens_param must be 'max_tokens', 'max_completion_tokens', "
+                f"or None, got {self.max_tokens_param!r}"
+            )
         # follow_redirects=False prevents auth-header leakage: a 302 to an
         # internal host would otherwise resend the Authorization header.
         if _HTTPX_AVAILABLE and _httpx is not None:
@@ -183,6 +195,39 @@ class Provider:
     ) -> None:
         await self.aclose()
 
+    def _build_payload(
+        self,
+        messages: Sequence[dict[str, Any]],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: Sequence[dict[str, Any]] | None = None,
+        stream: bool = False,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Build the JSON request payload for ``/chat/completions``."""
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": list(messages),
+        }
+        resolved_temperature = (
+            temperature if temperature is not None else self.default_temperature
+        )
+        if self.send_temperature and resolved_temperature is not None:
+            payload["temperature"] = resolved_temperature
+        resolved_max_tokens = (
+            max_tokens if max_tokens is not None else self.default_max_tokens
+        )
+        if self.max_tokens_param is not None and resolved_max_tokens is not None:
+            payload[self.max_tokens_param] = resolved_max_tokens
+        if stream:
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
+        if tools:
+            payload["tools"] = list(tools)
+        payload.update(kwargs)
+        return payload
+
     async def complete(
         self,
         messages: Sequence[dict[str, Any]],
@@ -193,19 +238,13 @@ class Provider:
         **kwargs: Any,
     ) -> LLMResponse:
         """POST to ``{base_url}/chat/completions`` and parse the JSON response."""
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": list(messages),
-            "temperature": (
-                temperature if temperature is not None else self.default_temperature
-            ),
-            "max_tokens": (
-                max_tokens if max_tokens is not None else self.default_max_tokens
-            ),
-        }
-        if tools:
-            payload["tools"] = list(tools)
-        payload.update(kwargs)
+        payload = self._build_payload(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=tools,
+            **kwargs,
+        )
 
         with llm_span(payload["model"]) as span:
             data = await self._post("chat/completions", payload)
@@ -271,21 +310,14 @@ class Provider:
         This is a regular method that *returns* an async iterator — call it
         without ``await`` and consume it with ``async for``.
         """
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": list(messages),
-            "temperature": (
-                temperature if temperature is not None else self.default_temperature
-            ),
-            "max_tokens": (
-                max_tokens if max_tokens is not None else self.default_max_tokens
-            ),
-            "stream": True,
-            "stream_options": {"include_usage": True},
-        }
-        if tools:
-            payload["tools"] = list(tools)
-        payload.update(kwargs)
+        payload = self._build_payload(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=tools,
+            stream=True,
+            **kwargs,
+        )
         return self._stream(payload, usage_sink)
 
     async def _stream(

@@ -225,7 +225,7 @@ def _validate_react_loop_args(
     max_rounds: int,
     max_observation_chars: int,
     tool_timeout: float | None,
-    max_tokens: int,
+    max_tokens: int | None,
     max_history_messages: int | None,
     max_tool_calls_per_round: int,
 ) -> None:
@@ -247,7 +247,7 @@ def _validate_react_loop_args(
         )
     if tool_timeout is not None and tool_timeout <= 0:
         raise ValueError(f"tool_timeout must be > 0, got {tool_timeout}")
-    if max_tokens < 1:
+    if max_tokens is not None and max_tokens < 1:
         raise ValueError(f"max_tokens must be >= 1, got {max_tokens}")
     if max_history_messages is not None and max_history_messages < 1:
         raise ValueError(
@@ -341,8 +341,8 @@ async def react_loop(
     max_observation_chars: int = _DEFAULT_MAX_OBSERVATION_CHARS,
     tool_timeout: float | None = None,
     max_tool_calls_per_round: int = _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
-    temperature: float = _DEFAULT_TEMPERATURE,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
     max_cost: TokenUsage | None = None,
     retry: RetryConfig | None = None,
     max_history_messages: int | None = None,

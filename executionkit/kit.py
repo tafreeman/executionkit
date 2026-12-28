@@ -213,8 +213,8 @@ class Kit:
         self,
         prompt: str,
         *,
-        temperature: float = _STREAM_CONSENSUS_TEMPERATURE,
-        max_tokens: int = DEFAULT_MAX_TOKENS,
+        temperature: float | None = _STREAM_CONSENSUS_TEMPERATURE,
+        max_tokens: int | None = DEFAULT_MAX_TOKENS,
         max_cost: TokenUsage | None = None,
         trace: TraceCallback | None = None,
     ) -> StreamingPatternResult:
@@ -244,8 +244,8 @@ class Kit:
         prompt: str,
         tools: Sequence[Tool] = (),
         *,
-        temperature: float = _STREAM_REACT_TEMPERATURE,
-        max_tokens: int = DEFAULT_MAX_TOKENS,
+        temperature: float | None = _STREAM_REACT_TEMPERATURE,
+        max_tokens: int | None = DEFAULT_MAX_TOKENS,
         max_cost: TokenUsage | None = None,
         trace: TraceCallback | None = None,
     ) -> StreamingPatternResult:
@@ -276,8 +276,8 @@ class Kit:
         self,
         prompt: str,
         *,
-        temperature: float,
-        max_tokens: int,
+        temperature: float | None,
+        max_tokens: int | None,
         max_cost: TokenUsage | None,
         trace: TraceCallback | None,
     ) -> StreamingPatternResult:

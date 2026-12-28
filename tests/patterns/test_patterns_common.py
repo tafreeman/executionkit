@@ -633,3 +633,186 @@ def test_no_await_between_check_and_reserve_stream() -> None:
         "other coroutine must be schedulable between the budget check and the "
         "call reservation.  See executionkit/cost.py module docstring."
     )
+
+
+# ---------------------------------------------------------------------------
+# Optional temperature=None and max_tokens=None across patterns and Kit
+# ---------------------------------------------------------------------------
+
+
+class _RecordingProvider:
+    """Minimal provider recording (temperature, max_tokens) for complete & stream."""
+
+    supports_tools = True
+
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self.calls: list[dict[str, object]] = []
+
+    async def complete(
+        self,
+        messages: object,
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: object = None,
+        **kwargs: object,
+    ) -> LLMResponse:
+        self.calls.append({"temperature": temperature, "max_tokens": max_tokens})
+        text = self._responses.pop(0) if self._responses else "ok"
+        return LLMResponse(
+            content=text,
+            usage=MappingProxyType({"prompt_tokens": 5, "completion_tokens": 5}),
+        )
+
+    def stream(
+        self,
+        messages: object,
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        tools: object = None,
+        usage_sink: list[LLMResponse] | None = None,
+        **kwargs: object,
+    ):
+        self.calls.append({"temperature": temperature, "max_tokens": max_tokens})
+        text = self._responses.pop(0) if self._responses else "ok"
+
+        async def _gen():
+            yield text
+            if usage_sink is not None:
+                usage_sink.append(
+                    LLMResponse(
+                        content=text,
+                        usage=MappingProxyType(
+                            {"prompt_tokens": 5, "completion_tokens": 5}
+                        ),
+                    )
+                )
+
+        return _gen()
+
+
+class TestOptionalPatternParams:
+    """All five core patterns and Kit streaming helpers accept None params."""
+
+    async def test_consensus_forwards_none_params(self) -> None:
+        provider = _RecordingProvider(["yes", "yes"])
+        result = await consensus(
+            provider,
+            "prompt",
+            num_samples=2,
+            temperature=None,
+            max_tokens=None,
+        )
+        assert result.value == "yes"
+        assert provider.calls == [
+            {"temperature": None, "max_tokens": None},
+            {"temperature": None, "max_tokens": None},
+        ]
+
+    async def test_map_reduce_forwards_none_params(self) -> None:
+        from executionkit.patterns.map_reduce import map_reduce
+
+        provider = _RecordingProvider(["m1", "m2", "reduced"])
+        result = await map_reduce(
+            provider,
+            ["a", "b"],
+            map_prompt_template="map {item}",
+            reduce_prompt_template="reduce {mapped_outputs}",
+            temperature=None,
+            max_tokens=None,
+        )
+        assert result.value == "reduced"
+        assert provider.calls == [
+            {"temperature": None, "max_tokens": None},
+            {"temperature": None, "max_tokens": None},
+            {"temperature": None, "max_tokens": None},
+        ]
+
+    async def test_react_loop_forwards_none_params(self) -> None:
+        provider = _RecordingProvider(["final answer"])
+        result = await react_loop(
+            provider,  # type: ignore[arg-type]
+            "prompt",
+            tools=(),
+            temperature=None,
+            max_tokens=None,
+        )
+        assert result.value == "final answer"
+        assert provider.calls == [{"temperature": None, "max_tokens": None}]
+
+    async def test_refine_loop_and_default_evaluator_forward_none_params(self) -> None:
+        # Initial generation + default evaluator returning "10" (converges immediately)
+        provider = _RecordingProvider(["draft", "10"])
+        result = await refine_loop(
+            provider,
+            "prompt",
+            temperature=None,
+            max_tokens=None,
+        )
+        assert result.value == "draft"
+        assert provider.calls == [
+            {"temperature": None, "max_tokens": None},
+            {"temperature": None, "max_tokens": None},
+        ]
+
+    async def test_refine_loop_default_evaluator_keeps_defaults_when_set(self) -> None:
+        provider = _RecordingProvider(["draft", "10"])
+        await refine_loop(provider, "prompt", temperature=0.5, max_tokens=200)
+        assert provider.calls == [
+            {"temperature": 0.5, "max_tokens": 200},
+            {"temperature": 0.1, "max_tokens": 16},
+        ]
+
+    async def test_structured_forwards_none_params(self) -> None:
+        from executionkit.patterns.structured import structured
+
+        provider = _RecordingProvider(['{"ok": true}'])
+        result = await structured(
+            provider,
+            "prompt",
+            temperature=None,
+            max_tokens=None,
+        )
+        assert result.value == {"ok": True}
+        assert provider.calls == [{"temperature": None, "max_tokens": None}]
+
+    async def test_kit_streaming_helpers_forward_none_params(self) -> None:
+        from executionkit.kit import Kit
+
+        provider = _RecordingProvider(["chunk1", "chunk2"])
+        kit = Kit(provider)
+
+        res1 = await kit.stream_consensus("p1", temperature=None, max_tokens=None)
+        assert [c async for c in res1.text_stream] == ["chunk1"]
+
+        res2 = await kit.stream_react_loop("p2", temperature=None, max_tokens=None)
+        assert [c async for c in res2.text_stream] == ["chunk2"]
+
+        assert provider.calls == [
+            {"temperature": None, "max_tokens": None},
+            {"temperature": None, "max_tokens": None},
+        ]
+
+    async def test_patterns_still_reject_non_positive_max_tokens(self) -> None:
+        from executionkit.patterns.map_reduce import map_reduce
+        from executionkit.patterns.structured import structured
+
+        provider = _RecordingProvider(["ok"])
+        with pytest.raises(ValueError, match="max_tokens"):
+            await consensus(provider, "p", max_tokens=0)
+        with pytest.raises(ValueError, match="max_tokens"):
+            await map_reduce(
+                provider,
+                ["a"],
+                map_prompt_template="{item}",
+                reduce_prompt_template="{mapped_outputs}",
+                max_tokens=0,
+            )
+        with pytest.raises(ValueError, match="max_tokens"):
+            await react_loop(provider, "p", max_tokens=0)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="max_tokens"):
+            await refine_loop(provider, "p", max_tokens=0)
+        with pytest.raises(ValueError, match="max_tokens"):
+            await structured(provider, "p", max_tokens=0)

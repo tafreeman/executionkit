@@ -12,9 +12,11 @@ Provider(
     base_url: str,
     model: str,
     api_key: str = "",
-    default_temperature: float = 0.7,
-    default_max_tokens: int = 4096,
+    default_temperature: float | None = 0.7,
+    default_max_tokens: int | None = 4096,
     timeout: float = 120.0,
+    send_temperature: bool = True,
+    max_tokens_param: Literal["max_tokens", "max_completion_tokens"] | None = "max_tokens",
 )
 ```
 
@@ -27,8 +29,18 @@ Provider(
 - `timeout` is the time allowed for each request, in seconds.
 - `default_temperature` and `default_max_tokens` apply only when
   `Provider.complete()` or `Provider.stream()` receives `None` for the
-  corresponding argument. Public patterns pass their own defaults, so set
-  `temperature` and `max_tokens` on the pattern call.
+  corresponding argument. Setting either default to `None` omits that key when
+  the call also passes `None`. Public patterns pass their own defaults, so pass
+  `temperature=None` or `max_tokens=None` on the pattern call, or configure
+  `send_temperature` and `max_tokens_param` on `Provider`.
+- `send_temperature`: when `False`, `Provider` omits `"temperature"` from every
+  request payload even if a pattern or caller passes a value. Useful for
+  reasoning models such as `gpt-6-luna` and OpenAI's o-series.
+- `max_tokens_param`: controls which key carries the token limit in the request
+  payload (`"max_tokens"`, `"max_completion_tokens"`, or `None` to omit the
+  token limit entirely). When passing `max_completion_tokens` explicitly via
+  `**kwargs`, set `max_tokens_param="max_completion_tokens"` or `None` to avoid
+  sending both keys.
 
 ## RetryConfig
 

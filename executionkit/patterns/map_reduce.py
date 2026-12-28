@@ -85,8 +85,8 @@ async def map_reduce(
     map_prompt_template: str,
     reduce_prompt_template: str,
     max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
-    temperature: float = _DEFAULT_TEMPERATURE,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
     max_cost: TokenUsage | None = None,
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
@@ -148,7 +148,7 @@ async def map_reduce(
         )
     if max_concurrency < 1:
         raise ValueError(f"max_concurrency must be >= 1, got {max_concurrency}")
-    if max_tokens < 1:
+    if max_tokens is not None and max_tokens < 1:
         raise ValueError(f"max_tokens must be >= 1, got {max_tokens}")
 
     tracker = CostTracker()
