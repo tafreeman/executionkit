@@ -46,8 +46,8 @@ async def structured(
     *,
     validator: StructuredValidator | None = None,
     max_retries: int = 3,
-    temperature: float = 0.0,
-    max_tokens: int = 4096,
+    temperature: float | None = 0.0,
+    max_tokens: int | None = 4096,
     max_cost: TokenUsage | None = None,
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
@@ -67,7 +67,7 @@ async def structured(
         )
     if max_retries < 0:
         raise ValueError(f"max_retries must be >= 0, got {max_retries}")
-    if max_tokens < 1:
+    if max_tokens is not None and max_tokens < 1:
         raise ValueError(f"max_tokens must be >= 1, got {max_tokens}")
 
     tracker = CostTracker()

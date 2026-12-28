@@ -1633,3 +1633,238 @@ class TestRedactSensitiveBroadened:
         result = self._redact("key=abc")
         # 'abc' is 3 chars — below threshold
         assert "[REDACTED]" not in result
+
+
+# ---------------------------------------------------------------------------
+# Provider parameter policy (reasoning-model compatibility)
+# ---------------------------------------------------------------------------
+
+
+class TestProviderParameterPolicy:
+    """Provider parameter policy controls temperature and max_tokens wire keys."""
+
+    def test_defaults_preserve_existing_behavior(self) -> None:
+        provider = Provider(base_url="https://api.openai.com/v1", model="gpt-4o-mini")
+        assert provider.default_temperature == 0.7
+        assert provider.default_max_tokens == 4096
+        assert provider.send_temperature is True
+        assert provider.max_tokens_param == "max_tokens"
+
+    def test_provider_remains_hashable_and_frozen(self) -> None:
+        provider = Provider(
+            base_url="https://api.openai.com/v1",
+            model="gpt-6-luna",
+            default_temperature=None,
+            default_max_tokens=None,
+            send_temperature=False,
+            max_tokens_param="max_completion_tokens",
+        )
+        assert isinstance(hash(provider), int)
+        with pytest.raises(FrozenInstanceError):
+            provider.send_temperature = True  # type: ignore[misc]
+
+    @pytest.mark.parametrize("bad_param", ["max_output_tokens", "", "tokens"])
+    def test_invalid_max_tokens_param_raises_value_error(self, bad_param: str) -> None:
+        with pytest.raises(ValueError, match="max_tokens_param"):
+            Provider(
+                base_url="https://api.openai.com/v1",
+                model="o3",
+                max_tokens_param=bad_param,  # type: ignore[arg-type]
+            )
+
+    @staticmethod
+    async def _capture_complete_payload(
+        monkeypatch: pytest.MonkeyPatch,
+        provider: Provider,
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        **kwargs: object,
+    ) -> dict[str, object]:
+        captured: dict[str, object] = {}
+
+        async def fake_post(
+            self: Provider,
+            endpoint: str,
+            payload: dict[str, object],
+        ) -> dict[str, object]:
+            captured["payload"] = payload
+            return {
+                "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+
+        monkeypatch.setattr(Provider, "_post", fake_post)
+        await provider.complete(
+            [{"role": "user", "content": "hi"}],
+            temperature=temperature,
+            max_tokens=max_tokens,
+            **kwargs,
+        )
+        payload = captured["payload"]
+        assert isinstance(payload, dict)
+        return payload
+
+    @staticmethod
+    async def _capture_stream_payload(
+        monkeypatch: pytest.MonkeyPatch,
+        provider: Provider,
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        **kwargs: object,
+    ) -> dict[str, object]:
+        captured: dict[str, object] = {}
+
+        async def fake_stream(
+            self: Provider,
+            payload: dict[str, object],
+            usage_sink: list[LLMResponse] | None,
+        ):
+            captured["payload"] = payload
+            yield "ok"
+
+        monkeypatch.setattr(Provider, "_stream", fake_stream)
+        chunks = [
+            chunk
+            async for chunk in provider.stream(
+                [{"role": "user", "content": "hi"}],
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            )
+        ]
+        assert chunks == ["ok"]
+        payload = captured["payload"]
+        assert isinstance(payload, dict)
+        return payload
+
+    async def test_default_temperature_none_omits_key_when_unset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = Provider(
+            "https://api.openai.com/v1",
+            model="gpt-6-luna",
+            default_temperature=None,
+        )
+        complete_payload = await self._capture_complete_payload(monkeypatch, provider)
+        stream_payload = await self._capture_stream_payload(monkeypatch, provider)
+        assert "temperature" not in complete_payload
+        assert "temperature" not in stream_payload
+        assert complete_payload["max_tokens"] == 4096
+        assert stream_payload["max_tokens"] == 4096
+
+        # Explicit call override (including 0.0) still sends temperature.
+        complete_override = await self._capture_complete_payload(
+            monkeypatch, provider, temperature=0.0
+        )
+        stream_override = await self._capture_stream_payload(
+            monkeypatch, provider, temperature=0.0
+        )
+        assert complete_override["temperature"] == 0.0
+        assert stream_override["temperature"] == 0.0
+
+    async def test_default_max_tokens_none_omits_key_when_unset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = Provider(
+            "https://api.openai.com/v1",
+            model="o3",
+            default_max_tokens=None,
+        )
+        complete_payload = await self._capture_complete_payload(monkeypatch, provider)
+        stream_payload = await self._capture_stream_payload(monkeypatch, provider)
+        assert "max_tokens" not in complete_payload
+        assert "max_completion_tokens" not in complete_payload
+        assert "max_tokens" not in stream_payload
+        assert "max_completion_tokens" not in stream_payload
+
+        complete_override = await self._capture_complete_payload(
+            monkeypatch, provider, max_tokens=256
+        )
+        stream_override = await self._capture_stream_payload(
+            monkeypatch, provider, max_tokens=256
+        )
+        assert complete_override["max_tokens"] == 256
+        assert stream_override["max_tokens"] == 256
+
+    async def test_send_temperature_false_omits_even_with_call_arg(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = Provider(
+            "https://api.openai.com/v1",
+            model="gpt-6-luna",
+            send_temperature=False,
+        )
+        complete_payload = await self._capture_complete_payload(
+            monkeypatch, provider, temperature=0.9
+        )
+        stream_payload = await self._capture_stream_payload(
+            monkeypatch, provider, temperature=0.9
+        )
+        assert "temperature" not in complete_payload
+        assert "temperature" not in stream_payload
+
+    async def test_max_tokens_param_max_completion_tokens(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = Provider(
+            "https://api.openai.com/v1",
+            model="o3",
+            send_temperature=False,
+            max_tokens_param="max_completion_tokens",
+        )
+        complete_payload = await self._capture_complete_payload(
+            monkeypatch, provider, temperature=0.7, max_tokens=512
+        )
+        stream_payload = await self._capture_stream_payload(
+            monkeypatch, provider, temperature=0.7, max_tokens=512
+        )
+        assert "temperature" not in complete_payload
+        assert "max_tokens" not in complete_payload
+        assert complete_payload["max_completion_tokens"] == 512
+
+        assert "temperature" not in stream_payload
+        assert "max_tokens" not in stream_payload
+        assert stream_payload["max_completion_tokens"] == 512
+        assert stream_payload["stream"] is True
+        assert stream_payload["stream_options"] == {"include_usage": True}
+
+    async def test_max_tokens_param_none_omits_token_limit_even_with_call_arg(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = Provider(
+            "https://api.openai.com/v1",
+            model="o3",
+            max_tokens_param=None,
+        )
+        complete_payload = await self._capture_complete_payload(
+            monkeypatch, provider, max_tokens=512
+        )
+        stream_payload = await self._capture_stream_payload(
+            monkeypatch, provider, max_tokens=512
+        )
+        assert "max_tokens" not in complete_payload
+        assert "max_completion_tokens" not in complete_payload
+        assert "max_tokens" not in stream_payload
+        assert "max_completion_tokens" not in stream_payload
+
+    async def test_explicit_kwargs_preserved(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        provider = Provider(
+            "https://api.openai.com/v1",
+            model="gpt-6-luna",
+            send_temperature=False,
+            max_tokens_param=None,
+        )
+        payload = await self._capture_complete_payload(
+            monkeypatch,
+            provider,
+            reasoning_effort="low",
+            max_completion_tokens=1024,
+        )
+        assert "temperature" not in payload
+        assert "max_tokens" not in payload
+        assert payload["reasoning_effort"] == "low"
+        assert payload["max_completion_tokens"] == 1024

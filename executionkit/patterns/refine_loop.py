@@ -58,7 +58,7 @@ def _validate_refine_args(
     max_iterations: int,
     patience: int,
     delta_threshold: float,
-    max_tokens: int,
+    max_tokens: int | None,
     max_eval_chars: int,
 ) -> None:
     """Validate scalar arguments for :func:`refine_loop`.
@@ -82,7 +82,7 @@ def _validate_refine_args(
         raise ValueError(f"patience must be >= 1, got {patience}")
     if delta_threshold < 0.0:
         raise ValueError(f"delta_threshold must be >= 0.0, got {delta_threshold}")
-    if max_tokens < 1:
+    if max_tokens is not None and max_tokens < 1:
         raise ValueError(f"max_tokens must be >= 1, got {max_tokens}")
     if max_eval_chars < 1:
         raise ValueError(f"max_eval_chars must be >= 1, got {max_eval_chars}")
@@ -94,6 +94,9 @@ def _make_default_evaluator(
     max_cost: TokenUsage | None,
     retry: RetryConfig | None,
     trace: TraceCallback | None = None,
+    *,
+    temperature: float | None = _DEFAULT_EVALUATOR_TEMPERATURE,
+    max_tokens: int | None = 16,
 ) -> Evaluator:
     """Build the default LLM-based evaluator for :func:`refine_loop`.
 
@@ -144,8 +147,8 @@ def _make_default_evaluator(
             max_cost,
             retry,
             trace,
-            temperature=_DEFAULT_EVALUATOR_TEMPERATURE,
-            max_tokens=16,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
         raw_score = _parse_score(response.content)
         return validate_score(raw_score / 10.0)
@@ -222,8 +225,8 @@ async def refine_loop(
     max_iterations: int = 5,
     patience: int = 3,
     delta_threshold: float = 0.01,
-    temperature: float = _DEFAULT_TEMPERATURE,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
     max_cost: TokenUsage | None = None,
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
@@ -292,7 +295,17 @@ async def refine_loop(
     actual_evaluator: Evaluator = (
         _count_loop_usage(evaluator, tracker)
         if evaluator is not None
-        else _make_default_evaluator(max_eval_chars, tracker, max_cost, retry, trace)
+        else _make_default_evaluator(
+            max_eval_chars,
+            tracker,
+            max_cost,
+            retry,
+            trace,
+            temperature=(
+                None if temperature is None else _DEFAULT_EVALUATOR_TEMPERATURE
+            ),
+            max_tokens=None if max_tokens is None else 16,
+        )
     )
 
     # Step 1: Generate initial response

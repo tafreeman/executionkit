@@ -32,8 +32,8 @@ async def consensus(
     *,
     num_samples: int = 5,
     strategy: VotingStrategy | str = "majority",
-    temperature: float = _DEFAULT_TEMPERATURE,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
     max_concurrency: int = _DEFAULT_CONSENSUS_CONCURRENCY,
     retry: RetryConfig | None = None,
     # Shared across concurrent samples and forwarded by pipe().
@@ -79,7 +79,7 @@ async def consensus(
         raise ValueError(f"num_samples must be >= 1, got {num_samples}")
     if max_concurrency < 1:
         raise ValueError(f"max_concurrency must be >= 1, got {max_concurrency}")
-    if max_tokens < 1:
+    if max_tokens is not None and max_tokens < 1:
         raise ValueError(f"max_tokens must be >= 1, got {max_tokens}")
 
     if isinstance(strategy, str):

@@ -19,18 +19,40 @@ choose a model the endpoint supports and test the features you need. Do not assu
 that an endpoint supports tools or streaming because it supports basic chat
 completions.
 
-`Provider` sends `temperature` and `max_tokens` with every request, and you
-cannot turn either one off. A model that rejects one of them answers with HTTP
-400, which raises `PermanentError`. OpenAI's o-series is one example, because it
-[does not accept `max_tokens`](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
-Another is `gpt-6-luna`, the
+By default, `Provider` sends `temperature` and `max_tokens` with every request.
+Some reasoning models reject one or both fields with HTTP 400 (`PermanentError`):
+OpenAI's o-series
+[does not accept `max_tokens`](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+(it uses `max_completion_tokens`), and `gpt-6-luna` — the
 [listed replacement](https://developers.openai.com/api/docs/deprecations) for
-`gpt-4o-mini`, which OpenAI shuts down on 2027-01-14. It
+`gpt-4o-mini`, which OpenAI shuts down on 2027-01-14 —
 [reasons at `medium` effort by default](https://developers.openai.com/api/docs/models/gpt-6-luna),
-and OpenAI says to
+where OpenAI directs callers to
 [remove `temperature`](https://developers.openai.com/api/docs/guides/deployment-checklist)
-unless the effort is `none`. To use such a model, go through a gateway that drops
-the field or write a [custom provider](#custom-provider).
+unless reasoning effort is `none`.
+
+Configure the parameter policy once on `Provider` so every direct call, pattern,
+and streaming helper follows it:
+
+```python
+import os
+
+from executionkit import Provider
+
+provider = Provider(
+    base_url="https://api.openai.com/v1",
+    api_key=os.environ["OPENAI_API_KEY"],
+    model="gpt-6-luna",
+    send_temperature=False,
+    max_tokens_param="max_completion_tokens",
+)
+```
+
+Set `max_tokens_param=None` to omit token limits altogether, or pass
+`default_temperature=None` / `default_max_tokens=None` to omit those keys unless
+a caller supplies an explicit value. If you pass `max_completion_tokens` directly
+in `**kwargs`, set `max_tokens_param="max_completion_tokens"` or `None` so the
+request does not include both `max_tokens` and `max_completion_tokens`.
 
 ## OpenAI
 
@@ -149,9 +171,13 @@ OpenAI-compatible gateway or a custom `LLMProvider`.
 ## Provider options
 
 `base_url` and `model` are required, while `api_key`, `default_temperature`,
-`default_max_tokens`, and `timeout` are optional. Their defaults and meanings are in
-the [configuration reference](../api/configuration.md#provider). Pattern-level
-`temperature` and `max_tokens` override the provider defaults.
+`default_max_tokens`, `timeout`, `send_temperature`, and `max_tokens_param` are
+optional. Their defaults and meanings are in the
+[configuration reference](../api/configuration.md#provider). Pattern-level
+`temperature` and `max_tokens` override the provider defaults (pass `None` to
+defer to the provider defaults; `send_temperature=False` and
+`max_tokens_param=None` suppress those fields even when a pattern supplies a
+value).
 
 ## Connection lifecycle
 
