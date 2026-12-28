@@ -72,13 +72,25 @@ logger = logging.getLogger(__name__)
 _NO_ID: Any = object()
 
 
-def _is_initialize_line(raw: str) -> bool:
-    """Return ``True`` when *raw* decodes to a JSON-RPC ``initialize`` request."""
+def _classify_line(raw: str) -> tuple[bool, bool]:
+    """Classify a raw JSON-RPC line as ``(is_initialize, is_stateless)``.
+
+    Parses *raw* once so :meth:`MCPServer.serve` can decide whether to run the
+    line inline or dispatch it through the concurrency pool. A line is
+    stateless when ``params`` is a dict containing a ``_meta`` dict with
+    :data:`META_PROTOCOL_VERSION`, matching :meth:`MCPServer.handle_message`.
+    """
     try:
         message = json.loads(raw)
     except json.JSONDecodeError:
-        return False
-    return isinstance(message, dict) and message.get("method") == "initialize"
+        return (False, False)
+    if not isinstance(message, dict):
+        return (False, False)
+    params = message.get("params")
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    is_stateless = isinstance(meta, dict) and META_PROTOCOL_VERSION in meta
+    is_initialize = not is_stateless and message.get("method") == "initialize"
+    return (is_initialize, is_stateless)
 
 
 def _error_response(request_id: Any, code: int, message: str) -> dict[str, Any]:
@@ -141,9 +153,9 @@ class MCPServer:
                 unconfigured. Defaults to
                 :func:`~executionkit.mcp.tools.provider_from_env`. Inject a
                 factory returning a ``MockProvider`` in tests.
-            max_concurrent_requests: Maximum number of post-handshake request
-                tasks allowed to run concurrently in :meth:`serve`. Must be a
-                positive integer. Defaults to
+            max_concurrent_requests: Maximum number of post-handshake or
+                stateless request tasks allowed to run concurrently in
+                :meth:`serve`. Must be a positive integer. Defaults to
                 :data:`~executionkit.mcp._constants.DEFAULT_MAX_CONCURRENT_REQUESTS`.
         """
         if (
@@ -358,17 +370,19 @@ class MCPServer:
     async def serve(self, reader: TextIO, writer: TextIO) -> None:
         """Run the newline-delimited JSON-RPC loop over *reader*/*writer*.
 
-        Reads one JSON object per line from *reader* until EOF. Pre-handshake
-        and ``initialize`` lines execute inline so ``self._initialized`` updates
-        before the next pipelined line is read; post-handshake lines are
-        dispatched as bounded :class:`asyncio.Task` instances (capped by
-        ``max_concurrent_requests``) so fast requests (``ping``, ``tools/list``)
-        and concurrent ``tools/call`` invocations do not stall behind a slow
-        tool call. All writes to *writer* are serialized by a single
-        :class:`asyncio.Lock` so concurrent tasks never interleave partial JSON
-        lines. On EOF, all in-flight tasks are drained before returning; if
-        :meth:`serve` is cancelled, all in-flight tasks are cancelled and
-        awaited before re-raising.
+        Reads one JSON object per line from *reader* until EOF. Legacy
+        pre-handshake and ``initialize`` lines execute inline so
+        ``self._initialized`` updates before the next pipelined line is read;
+        post-handshake lines and stateless ``2026-07-28`` lines (carrying
+        :data:`META_PROTOCOL_VERSION` in ``params._meta``) are dispatched as
+        bounded :class:`asyncio.Task` instances (capped by
+        ``max_concurrent_requests``) so fast requests (``ping``, ``tools/list``,
+        ``server/discover``) and concurrent ``tools/call`` invocations do not
+        stall behind a slow tool call. All writes to *writer* are serialized by
+        a single :class:`asyncio.Lock` so concurrent tasks never interleave
+        partial JSON lines. On EOF, all in-flight tasks are drained before
+        returning; if :meth:`serve` is cancelled, all in-flight tasks are
+        cancelled and awaited before re-raising.
 
         *reader* and *writer* are blocking text streams (e.g. ``sys.stdin`` /
         ``sys.stdout``); the blocking ``readline``/``write`` calls are moved off
@@ -404,7 +418,8 @@ class MCPServer:
                 stripped = line.strip()
                 if not stripped:
                     continue
-                if not self._initialized or _is_initialize_line(stripped):
+                is_initialize, is_stateless = _classify_line(stripped)
+                if is_initialize or (not self._initialized and not is_stateless):
                     await _handle_and_write(stripped)
                     continue
                 await semaphore.acquire()
