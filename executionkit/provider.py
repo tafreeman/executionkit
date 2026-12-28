@@ -301,6 +301,7 @@ class Provider:
             else self._stream_urllib(url, body, headers)
         )
         final_holder: list[LLMResponse] = []
+        served_model: list[str] = []
         with llm_span(payload["model"]) as span:
             async for delta in iter_sse_deltas(
                 raw_lines,
@@ -308,6 +309,7 @@ class Provider:
                     content=text, usage=usage, raw=raw
                 ),
                 final_sink=final_holder,
+                model_sink=served_model,
             ):
                 yield delta
             final = final_holder[0]
@@ -318,7 +320,7 @@ class Provider:
                 payload["model"],
                 final.input_tokens,
                 final.output_tokens,
-                response_model=_response_model(final),
+                response_model=served_model[0] if served_model else None,
             )
 
     async def _stream_httpx(

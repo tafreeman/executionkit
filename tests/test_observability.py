@@ -240,6 +240,23 @@ async def test_a_model_call_carries_the_standard_attributes(
 
 
 @pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")
+async def test_a_stream_without_usage_still_names_the_model_that_answered(
+    clean_spans: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def lines(*_: Any) -> Any:
+        yield 'data: {"model": "served", "choices": [{"delta": {"content": "hi"}}]}'
+        yield "data: [DONE]"
+
+    for transport in ("_stream_httpx", "_stream_urllib"):
+        monkeypatch.setattr(Provider, transport, lines)
+    async with Provider("https://api.example.com/v1", "asked") as provider:
+        stream = provider.stream([{"role": "user", "content": "hello"}])
+        assert [delta async for delta in stream] == ["hi"]
+    (span,) = clean_spans.get_finished_spans()
+    assert span.attributes["gen_ai.response.model"] == "served"
+
+
+@pytest.mark.skipif(not _SDK_AVAILABLE, reason="opentelemetry-sdk not installed")
 def test_missing_usage_is_not_reported_as_zero_tokens(clean_spans: Any) -> None:
     with llm_span("any-model") as span:
         record_llm_span_attributes(span, "any-model", 0, 0)

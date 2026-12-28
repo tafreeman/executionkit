@@ -70,11 +70,13 @@ async def iter_sse_deltas(
     *,
     build_response: Callable[[str, MappingProxyType[str, Any], Any], _TResponse],
     final_sink: list[_TResponse],
+    model_sink: list[str] | None = None,
 ) -> AsyncIterator[str]:
     """Decode raw SSE lines, yield incremental text deltas, and record final usage.
 
     Appends a single synthesized response carrying accumulated content and any
-    terminal usage frame to *final_sink* once *raw_lines* drains cleanly.
+    terminal usage frame to *final_sink* once *raw_lines* drains cleanly. The
+    model that the frames name, if any, is kept in *model_sink*.
     """
     parts: list[str] = []
     final: _TResponse | None = None
@@ -82,6 +84,9 @@ async def iter_sse_deltas(
         chunk = _parse_sse_line(line)
         if chunk is None:
             continue
+        model = chunk.get("model")
+        if model_sink is not None and isinstance(model, str):
+            model_sink[:] = [model]
         delta = _extract_stream_delta(chunk)
         if delta is not None:
             parts.append(delta)
