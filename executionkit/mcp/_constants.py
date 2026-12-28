@@ -134,3 +134,15 @@ MAX_REACT_ROUNDS: Final[int] = 8
 
 DEFAULT_REACT_ROUNDS: Final[int] = 5
 """Default round cap when the ``react_loop`` caller omits ``max_rounds``."""
+
+# ---------------------------------------------------------------------------
+# Transport concurrency
+# ---------------------------------------------------------------------------
+
+DEFAULT_MAX_CONCURRENT_REQUESTS: Final[int] = 16
+"""Default upper bound on in-flight request tasks in :meth:`MCPServer.serve`.
+
+Caps concurrent stdio dispatches so a burst of pipelined requests cannot spawn
+an unbounded number of tasks while still leaving headroom for fast control
+requests (``ping``, ``tools/list``) alongside active ``tools/call`` work.
+"""
