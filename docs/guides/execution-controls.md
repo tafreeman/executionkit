@@ -209,6 +209,25 @@ When the `otel` extra is installed, `executionkit.observability.llm_span()` and
 `record_llm_span_attributes()` can add spans to an OpenTelemetry SDK that your
 application has configured. The package does not configure an exporter.
 
+Each span is named `llm.call` and uses the attribute names from the
+[OpenTelemetry GenAI conventions v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0):
+
+| Attribute | Value |
+| --- | --- |
+| `gen_ai.operation.name` | `chat` |
+| `gen_ai.provider.name` | `openai` for `Provider`, `anthropic` for `ClaudeAgentProvider` |
+| `gen_ai.request.model`, `gen_ai.response.model` | The model you asked for, and the one that the endpoint says answered |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | Token counts, left out when the endpoint reports none |
+| `error.type` | The exception class, when the call fails |
+
+`gen_ai.provider.name` names the API that the call speaks. A local server that is
+compatible with OpenAI is therefore also `openai`.
+
+These conventions still have Development status, so a later release may rename an
+attribute. The older names `llm.model`, `llm.input_tokens` and `llm.output_tokens`
+are deprecated. They stay until at least 0.7.0, so move dashboards to the new names
+before then. No prompt or response text goes on a span.
+
 ### Summarize the calls
 
 `TraceCollector` is a ready-made callback, new in 0.5.0, that joins the

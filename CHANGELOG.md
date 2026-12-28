@@ -10,6 +10,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 - The MCP server also answers clients on revision `2026-07-28`, which has no
   handshake. Clients that open with `initialize` see no change (ADR-017).
+- OpenTelemetry spans for model calls carry the standard `gen_ai.*` attributes,
+  as defined in the GenAI conventions v0.1.0. A failed call also sets
+  `error.type`.
+
+### Security
+
+- A failed model call no longer puts the exception's message and traceback on its
+  span, because a provider's error text can quote the prompt.
+
+### Deprecated
+
+- The span attributes `llm.model`, `llm.input_tokens` and `llm.output_tokens`.
+  They stay until at least 0.7.0.
 
 ## [0.5.0] - 2026-12-18
 

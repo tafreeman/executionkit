@@ -394,7 +394,7 @@ class ClaudeAgentProvider:
 
         chunks: list[str] = []
         result: ResultMessage | None = None
-        with llm_span(self.model) as span:
+        with llm_span(self.model, provider_name="anthropic") as span:
             try:
                 async for message in query(prompt=prompt, options=options):
                     result = self._consume_common(message) or result

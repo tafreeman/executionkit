@@ -114,6 +114,12 @@ except ImportError:
 # ---------------------------------------------------------------------------
 
 
+def _response_model(response: LLMResponse) -> str | None:
+    """Return the model that the endpoint says answered, if it says so."""
+    model = response.raw.get("model") if isinstance(response.raw, dict) else None
+    return model if isinstance(model, str) else None
+
+
 @dataclass(frozen=True, slots=True)
 class Provider:
     """HTTP client for OpenAI-compatible chat-completions endpoints.
@@ -201,14 +207,15 @@ class Provider:
             payload["tools"] = list(tools)
         payload.update(kwargs)
 
-        with llm_span(self.model) as span:
+        with llm_span(payload["model"]) as span:
             data = await self._post("chat/completions", payload)
             response = self._parse_response(data)
             record_llm_span_attributes(
                 span,
-                self.model,
+                payload["model"],
                 response.input_tokens,
                 response.output_tokens,
+                response_model=_response_model(response),
             )
             return response
 
@@ -294,20 +301,26 @@ class Provider:
             else self._stream_urllib(url, body, headers)
         )
         final_holder: list[LLMResponse] = []
-        with llm_span(self.model) as span:
+        served_model: list[str] = []
+        with llm_span(payload["model"]) as span:
             async for delta in iter_sse_deltas(
                 raw_lines,
                 build_response=lambda text, usage, raw: LLMResponse(
                     content=text, usage=usage, raw=raw
                 ),
                 final_sink=final_holder,
+                model_sink=served_model,
             ):
                 yield delta
             final = final_holder[0]
             if usage_sink is not None:
                 usage_sink.append(final)
             record_llm_span_attributes(
-                span, self.model, final.input_tokens, final.output_tokens
+                span,
+                payload["model"],
+                final.input_tokens,
+                final.output_tokens,
+                response_model=served_model[0] if served_model else None,
             )
 
     async def _stream_httpx(
