@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from executionkit.cost import CostTracker
 from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.messages import user_message
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.errors import PatternError
+from executionkit.patterns._schema import (
+    StructuredValue as StructuredValue,
+)
+from executionkit.patterns._schema import resolve_schema
 from executionkit.patterns.base import add_usage_on_error, checked_complete
 from executionkit.protocols import LLMProvider  # noqa: TC001
 from executionkit.types import PatternResult, TokenUsage
@@ -18,7 +22,8 @@ from executionkit.types import PatternResult, TokenUsage
 if TYPE_CHECKING:
     from executionkit.observability import TraceCallback
 
-StructuredValue = dict[str, Any] | list[Any]
+_T = TypeVar("_T")
+
 StructuredValidator = Callable[[StructuredValue], str | None | bool]
 """Return ``None``, ``True``, or ``""`` to accept a value; otherwise return
 ``False`` or an error string to trigger repair."""
@@ -40,10 +45,35 @@ def _normalize_validation_error(result: str | None | bool) -> str | None:
     return str(result)
 
 
+@overload
 async def structured(
     provider: LLMProvider,
     prompt: str,
     *,
+    schema: type[_T],
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[_T], str | None | bool] | None = None,
+    max_retries: int = 3,
+    temperature: float | None = 0.0,
+    max_tokens: int | None = 4096,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    trace: TraceCallback | None = None,
+    stream: bool = False,
+) -> PatternResult[_T]: ...
+
+
+@overload
+async def structured(
+    provider: LLMProvider,
+    prompt: str,
+    *,
+    schema: Mapping[str, Any] | None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
     validator: StructuredValidator | None = None,
     max_retries: int = 3,
     temperature: float | None = 0.0,
@@ -52,13 +82,39 @@ async def structured(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: bool = False,
-) -> PatternResult[StructuredValue]:
-    """Request JSON output, parse it, and optionally repair invalid responses.
+) -> PatternResult[StructuredValue]: ...
+
+
+async def structured(
+    provider: LLMProvider,
+    prompt: str,
+    *,
+    schema: type[Any] | Mapping[str, Any] | None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[Any], str | None | bool] | None = None,
+    max_retries: int = 3,
+    temperature: float | None = 0.0,
+    max_tokens: int | None = 4096,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    trace: TraceCallback | None = None,
+    stream: bool = False,
+) -> PatternResult[Any]:
+    """Request structured JSON output, validate it, and optionally repair failures.
+
+    When *schema* is supplied (a stdlib ``dataclass``, ``TypedDict``, duck-typed
+    Pydantic v2 model class, or raw JSON Schema dict), ``structured()`` builds an
+    OpenAI-compatible ``response_format`` payload (unless overridden via
+    *response_format* or disabled with ``response_format=False``), validates the
+    decoded JSON, and hydrates typed ``dataclass`` / Pydantic model instances.
 
     Validators should return ``None``, ``True``, or ``""`` for success. Any
     other value is treated as a validation failure and included in the repair
-    prompt. ``max_retries=0`` is supported and means "make one parse attempt
-    with no repair call".
+    prompt. When *schema* is also supplied, *validator* runs after schema
+    validation and receives the validated/hydrated value. ``max_retries=0`` is
+    supported and means "make one parse attempt with no repair call".
     """
     if stream:
         raise ValueError(
@@ -70,12 +126,28 @@ async def structured(
     if max_tokens is not None and max_tokens < 1:
         raise ValueError(f"max_tokens must be >= 1, got {max_tokens}")
 
+    resolved = resolve_schema(
+        schema,
+        schema_name=schema_name,
+        strict=strict,
+        response_format=response_format,
+    )
+
     tracker = CostTracker()
     metadata: dict[str, Any] = {
         "parse_attempts": 0,
         "repair_attempts": 0,
-        "validated": validator is None,
+        "validated": validator is None and schema is None,
+        "response_format_sent": resolved.response_format is not None,
+        "schema_name": resolved.schema_name,
     }
+
+    call_kwargs: dict[str, Any] = {
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if resolved.response_format is not None:
+        call_kwargs["response_format"] = resolved.response_format
 
     response = await checked_complete(
         provider,
@@ -84,8 +156,7 @@ async def structured(
         max_cost,
         retry,
         trace,
-        temperature=temperature,
-        max_tokens=max_tokens,
+        **call_kwargs,
     )
     latest_text = response.content
     last_error = "Structured output could not be produced."
@@ -93,20 +164,24 @@ async def structured(
     for attempt in range(max_retries + 1):
         metadata["parse_attempts"] = attempt + 1
         try:
-            value = extract_json(latest_text)
+            raw_value = extract_json(latest_text)
         except ValueError as exc:
             last_error = f"JSON parse failed: {exc}"
         else:
             with add_usage_on_error(tracker):
-                validation_error = (
-                    None
-                    if validator is None
-                    else _normalize_validation_error(validator(value))
-                )
+                hydrated_value, schema_error = resolved.validate_and_hydrate(raw_value)
+                if schema_error is not None:
+                    validation_error: str | None = schema_error
+                else:
+                    validation_error = (
+                        None
+                        if validator is None
+                        else _normalize_validation_error(validator(hydrated_value))
+                    )
             if validation_error is None:
                 metadata["validated"] = True
                 return PatternResult(
-                    value=value,
+                    value=hydrated_value,
                     cost=tracker.to_usage(),
                     metadata=MappingProxyType(dict(metadata)),
                 )
@@ -132,8 +207,7 @@ async def structured(
             max_cost,
             retry,
             trace,
-            temperature=temperature,
-            max_tokens=max_tokens,
+            **call_kwargs,
         )
         latest_text = repair_response.content
 
