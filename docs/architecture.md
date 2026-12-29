@@ -39,6 +39,7 @@ Top-level modules:
 | `executionkit/_redaction.py` | Credential redaction shared by transports, patterns, and batches. |
 | `executionkit/_mock.py` | Scripted provider used by tests and examples. |
 | `executionkit/_sse_stream.py` | Server-Sent Events framing and incremental stream delta decoding. |
+| `executionkit/_tool_schema.py` | Stdlib-only function-to-`Tool` JSON Schema generation, docstring parsing, and sync/async wrapping. |
 | `executionkit/types.py` | Result, usage, tool, callback, and enum types. |
 | `executionkit/errors.py` | Exception hierarchy. |
 | `executionkit/protocols.py` | Provider contract: `ToolCall`, `LLMResponse`, and the provider protocols. |

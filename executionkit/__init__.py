@@ -73,6 +73,7 @@ from executionkit.types import (
     TokenUsage,
     Tool,
     VotingStrategy,
+    tool,
 )
 from executionkit.workflow import Step, Workflow, WorkflowCheckpoint, WorkflowResult
 
@@ -160,6 +161,7 @@ __all__ = [
     "run_eval_suite",
     "structured",
     "structured_sync",
+    "tool",
     "validate_score",
 ]
 
