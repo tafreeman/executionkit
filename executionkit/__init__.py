@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import warnings
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from executionkit._mock import MockProvider
 from executionkit.approval import (
@@ -77,7 +77,9 @@ from executionkit.types import (
 from executionkit.workflow import Step, Workflow, WorkflowCheckpoint, WorkflowResult
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine, Sequence
+    from collections.abc import Callable, Coroutine, Mapping, Sequence
+
+    from executionkit.patterns.structured import StructuredValidator, StructuredValue
 
 __version__ = "0.5.0"
 
@@ -225,11 +227,82 @@ def pipe_sync(
     return _run_sync(pipe(provider, prompt, *steps, **kwargs))
 
 
+@overload
 def structured_sync(
-    provider: LLMProvider, prompt: str, **kwargs: Any
+    provider: LLMProvider,
+    prompt: str,
+    *,
+    schema: type[_T],
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[_T], str | None | bool] | None = None,
+    max_retries: int = 3,
+    temperature: float | None = 0.0,
+    max_tokens: int | None = 4096,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    trace: TraceCallback | None = None,
+    stream: bool = False,
+) -> PatternResult[_T]: ...
+
+
+@overload
+def structured_sync(
+    provider: LLMProvider,
+    prompt: str,
+    *,
+    schema: Mapping[str, Any] | None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: StructuredValidator | None = None,
+    max_retries: int = 3,
+    temperature: float | None = 0.0,
+    max_tokens: int | None = 4096,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    trace: TraceCallback | None = None,
+    stream: bool = False,
+) -> PatternResult[StructuredValue]: ...
+
+
+def structured_sync(
+    provider: LLMProvider,
+    prompt: str,
+    *,
+    schema: type[Any] | Mapping[str, Any] | None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[Any], str | None | bool] | None = None,
+    max_retries: int = 3,
+    temperature: float | None = 0.0,
+    max_tokens: int | None = 4096,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    trace: TraceCallback | None = None,
+    stream: bool = False,
 ) -> PatternResult[Any]:
     """Synchronous wrapper for :func:`structured`."""
-    return _run_sync(structured(provider, prompt, **kwargs))
+    return _run_sync(
+        structured(
+            provider,
+            prompt,
+            schema=schema,
+            schema_name=schema_name,
+            strict=strict,
+            response_format=response_format,
+            validator=validator,
+            max_retries=max_retries,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_cost=max_cost,
+            retry=retry,
+            trace=trace,
+            stream=stream,
+        )
+    )
 
 
 def map_reduce_sync(
