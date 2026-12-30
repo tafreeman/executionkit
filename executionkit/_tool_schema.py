@@ -474,6 +474,97 @@ def _parse_docstring(doc: str | None) -> tuple[str, dict[str, str]]:
 
 
 # ---------------------------------------------------------------------------
+# Argument conversion
+# ---------------------------------------------------------------------------
+
+_JSON_SCALARS: dict[Any, tuple[type[Any], ...]] = {
+    str: (str,),
+    bool: (bool,),
+    int: (int,),
+    float: (int, float),
+    None: (types.NoneType,),
+    types.NoneType: (types.NoneType,),
+}
+
+
+def _union_member_accepts(tp: Any, value: Any) -> bool:
+    """Return True if a scalar or ``Literal`` union member admits *value*."""
+    if get_origin(tp) is Literal:
+        return any(value == arg and type(value) is type(arg) for arg in get_args(tp))
+    if isinstance(value, bool) and tp is not bool:
+        return False
+    return isinstance(value, _JSON_SCALARS[tp])
+
+
+def _convert_union(args: Sequence[Any], value: Any) -> Any:
+    """Convert *value* with the first union member that accepts it."""
+    for arg in args:
+        member, _ = _extract_annotated(arg)
+        if member in _JSON_SCALARS or get_origin(member) is Literal:
+            if _union_member_accepts(member, value):
+                return value
+            continue
+        try:
+            return _convert_argument(member, value)
+        except (TypeError, ValueError):
+            continue
+    raise TypeError(f"Argument value {value!r} matches no member of the union.")
+
+
+def _convert_object(tp: type[Any], value: Mapping[str, Any]) -> dict[str, Any]:
+    """Convert the fields of a JSON object bound for a dataclass or TypedDict."""
+    hints = _resolve_class_hints(tp)
+    unknown = sorted(set(value) - set(hints))
+    if unknown:
+        raise TypeError(f"Unexpected fields for {tp.__name__!r}: {unknown}")
+    return {key: _convert_argument(hints[key], item) for key, item in value.items()}
+
+
+def _convert_argument(tp: Any, value: Any) -> Any:
+    """Convert a decoded JSON *value* into the Python type *tp* declares.
+
+    The model sends JSON, so an ``Enum`` parameter arrives as its value and a
+    ``dataclass`` parameter as a dict. Scalars are returned unchanged because
+    the loop has already validated them against the schema.
+    """
+    tp, _ = _extract_annotated(tp)
+    if isinstance(tp, type) and issubclass(tp, enum.Enum):
+        return tp(value)
+    if _is_dataclass_type(tp) or is_typeddict(tp):
+        if not isinstance(value, Mapping):
+            raise TypeError(f"Expected an object for {tp.__name__!r}, got {value!r}")
+        fields = _convert_object(tp, value)
+        if is_typeddict(tp):
+            missing = sorted(
+                _typeddict_required_keys(tp, _resolve_class_hints(tp)) - set(fields)
+            )
+            if missing:
+                raise TypeError(f"Missing fields for {tp.__name__!r}: {missing}")
+            return fields
+        return tp(**fields)
+
+    origin = get_origin(tp)
+    args = get_args(tp)
+    if origin in (Union, types.UnionType):
+        return _convert_union(args, value)
+    if origin in (list, Sequence, tuple):
+        if not isinstance(value, list):
+            raise TypeError(f"Expected an array for {tp!r}, got {value!r}")
+        if args[0] is Any:
+            items = list(value)
+        else:
+            items = [_convert_argument(args[0], item) for item in value]
+        return tuple(items) if origin is tuple else items
+    if origin in (dict, Mapping):
+        if not isinstance(value, Mapping):
+            raise TypeError(f"Expected an object for {tp!r}, got {value!r}")
+        if args[1] is Any:
+            return dict(value)
+        return {key: _convert_argument(args[1], item) for key, item in value.items()}
+    return value
+
+
+# ---------------------------------------------------------------------------
 # Return coercion and async wrapper
 # ---------------------------------------------------------------------------
 
@@ -625,6 +716,10 @@ def build_tool_spec(
     is_async = _is_async_callable(fn)
 
     async def _execute(**kwargs: Any) -> str:
+        kwargs = {
+            key: _convert_argument(hints[key], value) if key in properties else value
+            for key, value in kwargs.items()
+        }
         if is_async:
             result = await fn(**kwargs)
         else:

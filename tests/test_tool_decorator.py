@@ -486,6 +486,66 @@ class TestExecutionAndCoercion:
         assert await t.execute(text="hi") == "hi"
         assert observed == [main_thread_id]
 
+    async def test_json_arguments_arrive_as_the_declared_types(self) -> None:
+        received: dict[str, Any] = {}
+
+        @tool
+        def register(
+            person: _Person,
+            color: _Color,
+            backup: _Color | None,
+            palette: tuple[_Color, ...],
+            homes: dict[str, _Address],
+            flt: _FilterDict,
+            label: int | str,
+        ) -> str:
+            """Record the converted arguments."""
+            received.update(locals())
+            return person.address.city
+
+        out = await register.execute(
+            person={"name": "Ada", "address": {"city": "Paris"}},
+            color="red",
+            backup=None,
+            palette=["green"],
+            homes={"main": {"city": "Rome"}},
+            flt={"field": "name"},
+            label="x",
+        )
+
+        assert out == "Paris"
+        assert received["person"] == _Person(name="Ada", address=_Address("Paris"))
+        assert received["color"] is _Color.RED
+        assert received["backup"] is None
+        assert received["palette"] == (_Color.GREEN,)
+        assert received["homes"] == {"main": _Address("Rome")}
+        assert received["flt"] == {"field": "name"}
+        assert received["label"] == "x"
+
+    @pytest.mark.parametrize(
+        ("person", "color"),
+        [
+            ({"name": "Ada"}, "red"),
+            ({"name": "Ada", "address": {"town": "Paris"}}, "red"),
+            ({"name": "Ada", "address": "Paris"}, "red"),
+            ({"name": "Ada", "address": {"city": "Paris"}}, "blue"),
+        ],
+    )
+    async def test_arguments_that_do_not_fit_the_type_never_reach_the_function(
+        self, person: Any, color: str
+    ) -> None:
+        calls: list[str] = []
+
+        @tool
+        def register(person: _Person, color: _Color) -> str:
+            """Record a call."""
+            calls.append(person.name)
+            return "ok"
+
+        with pytest.raises((TypeError, ValueError)):
+            await register.execute(person=person, color=color)
+        assert calls == []
+
     @pytest.mark.parametrize(
         ("returned", "expected"),
         [

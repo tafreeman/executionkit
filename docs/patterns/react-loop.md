@@ -135,6 +135,10 @@ docstring using only the Python standard library:
 - **Supported types**: `str`, `int`, `float`, `bool`, `None`, `T | None`
   (`Optional`), `list[T]`, `dict[str, T]`, `Literal`, `Enum`, `Annotated`,
   `TypedDict`, and `dataclass`.
+- **Argument conversion**: the model sends JSON, so the wrapper converts it to the
+  declared types before your function runs. An `Enum` parameter receives a member
+  and a `dataclass` parameter receives an instance. A value that does not fit
+  raises an error and your function is not called.
 
 ```python
 from executionkit import Tool, tool
