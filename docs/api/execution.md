@@ -51,6 +51,8 @@ but it is not thread-safe, because its counters are plain integers with no lock.
 
 ## Routing
 
+::: executionkit.routing.FallbackProvider
+
 ::: executionkit.routing.RouteRule
 
 ::: executionkit.routing.Router
