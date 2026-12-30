@@ -62,7 +62,7 @@ from executionkit.provider import (
     ToolCall,
     ToolCallingProvider,
 )
-from executionkit.routing import Router, RouteRule
+from executionkit.routing import FallbackProvider, Router, RouteRule
 from executionkit.telemetry import CallRecord, TraceCollector
 from executionkit.types import (
     CheckpointCallback,
@@ -104,6 +104,7 @@ __all__ = [
     "EvalResult",
     "Evaluator",
     "ExecutionKitError",
+    "FallbackProvider",
     "Kit",
     "LLMError",
     "LLMProvider",

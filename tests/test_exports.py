@@ -14,6 +14,7 @@ def test_public_api_surface() -> None:
         "DEFAULT_RETRY",
         "Evaluator",
         "ExecutionKitError",
+        "FallbackProvider",
         "estimate_cost",
         "Kit",
         "LLMError",

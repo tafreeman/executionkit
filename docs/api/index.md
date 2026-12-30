@@ -77,6 +77,7 @@ when a guide names it as an extension point.
 
 | Name | Purpose | Reference |
 |---|---|---|
+| `FallbackProvider` | Stateless ordered failover across providers. | [Execution helpers](execution.md) |
 | `RouteRule` | Named provider-selection predicate. | [Execution helpers](execution.md) |
 | `Router` | Select a provider and optionally run a pattern. | [Execution helpers](execution.md) |
 | `Step` | Named workflow step with dependencies. | [Execution helpers](execution.md) |
