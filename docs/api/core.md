@@ -61,6 +61,8 @@ instead.
 
 ::: executionkit.types.Tool
 
+::: executionkit.types.tool
+
 ::: executionkit.types.VotingStrategy
 
 ::: executionkit.types.TerminationReason

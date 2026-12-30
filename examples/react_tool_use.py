@@ -18,7 +18,7 @@ import os
 from collections.abc import Callable
 from typing import cast
 
-from executionkit import Provider, Tool, ToolCallingProvider, react_loop
+from executionkit import Provider, Tool, ToolCallingProvider, react_loop, tool
 
 _BIN_OPS: dict[type, Callable[[float, float], float]] = {
     ast.Add: _op.add,
@@ -95,34 +95,18 @@ _WEATHER_DB: dict[str, dict[str, str]] = {
 }
 
 
-async def _weather_lookup(city: str) -> str:
-    """Return mock current weather for a city."""
+# Tool defined with @tool (derives schema and descriptions from type hints + docstring).
+@tool(name="get_weather", timeout=5.0)
+def weather_tool(city: str) -> dict[str, str]:
+    """Get the current weather conditions for a city.
+
+    Args:
+        city: Name of the city, e.g. 'London' or 'New York'.
+    """
     key = city.lower().strip()
     if key in _WEATHER_DB:
-        data = _WEATHER_DB[key]
-        return (
-            f"{city.title()}: {data['condition']}, {data['temp']}, "
-            f"humidity {data['humidity']}"
-        )
-    return f"Weather data not available for '{city}'."
-
-
-weather_tool = Tool(
-    name="get_weather",
-    description="Get the current weather conditions for a city.",
-    parameters={
-        "type": "object",
-        "properties": {
-            "city": {
-                "type": "string",
-                "description": "Name of the city, e.g. 'London' or 'New York'",
-            },
-        },
-        "required": ["city"],
-    },
-    execute=_weather_lookup,
-    timeout=5.0,
-)
+        return {"city": city.title(), **_WEATHER_DB[key]}
+    return {"error": f"Weather data not available for '{city}'."}
 
 
 # ---------------------------------------------------------------------------

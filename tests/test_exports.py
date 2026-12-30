@@ -48,6 +48,7 @@ def test_public_api_surface() -> None:
         "refine_loop_sync",
         "structured",
         "structured_sync",
+        "tool",
         "validate_score",
     ]
     missing = [name for name in expected if not hasattr(executionkit, name)]

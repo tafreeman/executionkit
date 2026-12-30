@@ -10,9 +10,10 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, overload
 
 from executionkit._constants import DEFAULT_TOOL_TIMEOUT_SECONDS
+from executionkit._tool_schema import build_tool_spec
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -159,6 +160,98 @@ class Tool:
                 "parameters": dict(self.parameters),
             },
         }
+
+    @classmethod
+    def from_function(
+        cls,
+        fn: Callable[..., Any],
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+    ) -> Tool:
+        """Build a :class:`Tool` from a typed sync or async Python function.
+
+        Inspects *fn*'s signature, type annotations, and docstring using only
+        the Python standard library. Synchronous functions are executed off the
+        event loop via :func:`asyncio.to_thread`; async functions are awaited
+        directly. Non-string return values are serialized with :func:`json.dumps`
+        (using :func:`dataclasses.asdict` for dataclasses) with ``str(value)``
+        fallback.
+
+        Args:
+            fn: Typed synchronous or asynchronous callable to wrap.
+            name: Optional tool name override (defaults to ``fn.__name__``).
+            description: Optional description override (defaults to docstring
+                summary).
+            timeout: Per-call timeout in seconds.
+
+        Returns:
+            A frozen :class:`Tool` instance ready for :func:`react_loop`.
+        """
+        tool_name, tool_description, parameters, execute = build_tool_spec(
+            fn, name=name, description=description
+        )
+        return cls(
+            name=tool_name,
+            description=tool_description,
+            parameters=parameters,
+            execute=execute,
+            timeout=timeout,
+        )
+
+
+@overload
+def tool(fn: Callable[..., Any], /) -> Tool: ...
+
+
+@overload
+def tool(
+    fn: None = None,
+    /,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+) -> Callable[[Callable[..., Any]], Tool]: ...
+
+
+def tool(
+    fn: Callable[..., Any] | None = None,
+    /,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS,
+) -> Tool | Callable[[Callable[..., Any]], Tool]:
+    """Decorate a typed sync or async function into a :class:`Tool`.
+
+    Supports both bare ``@tool`` and parameterized
+    ``@tool(name=..., description=..., timeout=...)`` forms.
+
+    Args:
+        fn: Function to decorate when used as bare ``@tool``.
+        name: Optional tool name override (defaults to ``fn.__name__``).
+        description: Optional description override (defaults to docstring
+            summary).
+        timeout: Per-call timeout in seconds.
+
+    Returns:
+        A frozen :class:`Tool` instance (bare form) or a decorator returning
+        a :class:`Tool` (parameterized form).
+    """
+
+    def _decorator(target: Callable[..., Any]) -> Tool:
+        return Tool.from_function(
+            target,
+            name=name,
+            description=description,
+            timeout=timeout,
+        )
+
+    if fn is not None:
+        return _decorator(fn)
+    return _decorator
 
 
 # ---------------------------------------------------------------------------
