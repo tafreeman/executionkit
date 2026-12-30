@@ -36,6 +36,7 @@ Top-level modules:
 | `executionkit/__init__.py` | Public exports, version, and synchronous wrappers. |
 | `executionkit/_constants.py` | Shared internal defaults and limits. |
 | `executionkit/_http_transport.py` | HTTP request preparation, stdlib/httpx transport, credential redaction, and status mapping. |
+| `executionkit/_json_schema.py` | Shared stdlib-only Python type annotation to JSON Schema compiler used by tool and structured output schemas. |
 | `executionkit/_redaction.py` | Credential redaction shared by transports, patterns, and batches. |
 | `executionkit/_mock.py` | Scripted provider used by tests and examples. |
 | `executionkit/_sse_stream.py` | Server-Sent Events framing and incremental stream delta decoding. |
