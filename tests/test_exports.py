@@ -30,6 +30,7 @@ def test_public_api_surface() -> None:
         "ProviderError",
         "RateLimitError",
         "RetryConfig",
+        "RunContext",
         "TokenUsage",
         "Tool",
         "ToolCall",

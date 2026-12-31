@@ -19,6 +19,10 @@ if TYPE_CHECKING:
     from executionkit.protocols import LLMProvider, ToolCall
 
 T = TypeVar("T")
+DepsT = TypeVar("DepsT", covariant=True)
+
+# Sentinel distinguishing an omitted ``deps`` argument from an explicit ``deps=None``.
+_UNSET_DEPS: Any = object()
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +324,31 @@ class StreamingPatternResult:
 
 
 # ---------------------------------------------------------------------------
+# RunContext
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RunContext(Generic[DepsT]):
+    """Read-only per-tool-call execution context carrying runtime dependencies.
+
+    Declare a parameter annotated as ``RunContext`` or ``RunContext[MyDeps]`` on
+    a :func:`tool` function to receive request-scoped dependencies (such as a
+    database session or HTTP client) passed via ``deps=`` to :func:`react_loop`
+    or :func:`stream_react_loop`.
+
+    The ``RunContext`` parameter is excluded from generated tool JSON Schemas so
+    models never see or populate runtime dependencies, and it is never included
+    in trace events, approval requests, or checkpoints.
+    """
+
+    deps: DepsT
+    round_num: int = 1
+    tool_call_id: str = ""
+    tool_name: str = ""
+
+
+# ---------------------------------------------------------------------------
 # Tool
 # ---------------------------------------------------------------------------
 
@@ -331,6 +360,9 @@ class Tool:
     ``parameters`` is a JSON Schema mapping describing the function arguments.
     Automatically wrapped in a read-only proxy.
     ``execute`` is the async callable invoked when the LLM requests this tool.
+    ``context_param`` names the injected :class:`RunContext` parameter when the
+    tool accepts runtime dependencies, and ``context_required`` records whether
+    that parameter lacks a default value.
     """
 
     name: str
@@ -338,6 +370,8 @@ class Tool:
     parameters: Mapping[str, Any]
     execute: Callable[..., Awaitable[str]]
     timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS
+    context_param: str | None = None
+    context_required: bool = False
 
     def __post_init__(self) -> None:
         """Wrap ``parameters`` in a read-only proxy to enforce immutability."""
@@ -345,6 +379,8 @@ class Tool:
             object.__setattr__(
                 self, "parameters", MappingProxyType(dict(self.parameters))
             )
+        if self.context_required and self.context_param is None:
+            raise ValueError("Tool with context_required=True must set context_param.")
 
     def to_schema(self) -> dict[str, Any]:
         """Return the OpenAI-compatible function tool schema."""
@@ -375,6 +411,11 @@ class Tool:
         (using :func:`dataclasses.asdict` for dataclasses) with ``str(value)``
         fallback.
 
+        A single parameter annotated as :class:`RunContext` or
+        ``RunContext[T]`` (optionally wrapped in ``Annotated``) is treated as
+        runtime dependency injection and excluded from the generated JSON
+        Schema.
+
         Args:
             fn: Typed synchronous or asynchronous callable to wrap.
             name: Optional tool name override (defaults to ``fn.__name__``).
@@ -385,8 +426,15 @@ class Tool:
         Returns:
             A frozen :class:`Tool` instance ready for :func:`react_loop`.
         """
-        tool_name, tool_description, parameters, execute = build_tool_spec(
-            fn, name=name, description=description
+        (
+            tool_name,
+            tool_description,
+            parameters,
+            execute,
+            context_param,
+            context_required,
+        ) = build_tool_spec(
+            fn, name=name, description=description, context_type=RunContext
         )
         return cls(
             name=tool_name,
@@ -394,6 +442,8 @@ class Tool:
             parameters=parameters,
             execute=execute,
             timeout=timeout,
+            context_param=context_param,
+            context_required=context_required,
         )
 
 
