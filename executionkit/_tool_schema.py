@@ -110,6 +110,15 @@ def _enum_schema(values: Sequence[Any]) -> dict[str, Any]:
     return schema
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ObjectMeta:
+    """Precomputed field hints and key sets for a dataclass or TypedDict."""
+
+    hints: Mapping[str, Any]
+    allowed_keys: frozenset[str]
+    required_keys: frozenset[str] = frozenset()
+
+
 def _resolve_class_hints(cls: type[Any]) -> dict[str, Any]:
     """Resolve type hints for a dataclass or TypedDict class."""
     try:
@@ -118,6 +127,19 @@ def _resolve_class_hints(cls: type[Any]) -> dict[str, Any]:
         raise TypeError(
             f"Could not resolve type annotations for {cls.__name__!r}: {exc}"
         ) from exc
+
+
+def _resolve_object_meta(cls: type[Any]) -> _ObjectMeta:
+    """Resolve and package hints and key sets for a dataclass or TypedDict."""
+    hints = _resolve_class_hints(cls)
+    required_keys = (
+        _typeddict_required_keys(cls, hints) if is_typeddict(cls) else frozenset()
+    )
+    return _ObjectMeta(
+        hints=types.MappingProxyType(hints),
+        allowed_keys=frozenset(hints),
+        required_keys=required_keys,
+    )
 
 
 def _json_serializable_default(value: Any) -> tuple[bool, Any]:
@@ -134,10 +156,13 @@ def _annotation_to_json_schema(
     tp: Any,
     *,
     seen: frozenset[type[Any]],
+    object_meta: dict[type[Any], _ObjectMeta] | None = None,
 ) -> dict[str, Any]:
     """Convert a Python type annotation into a JSON Schema dictionary."""
     base_tp, annotated_desc = _extract_annotated(tp)
-    schema = _base_annotation_to_json_schema(base_tp, seen=seen)
+    schema = _base_annotation_to_json_schema(
+        base_tp, seen=seen, object_meta=object_meta
+    )
     if annotated_desc is not None and "description" not in schema:
         schema = {**schema, "description": annotated_desc}
     return schema
@@ -147,6 +172,7 @@ def _base_annotation_to_json_schema(
     tp: Any,
     *,
     seen: frozenset[type[Any]],
+    object_meta: dict[type[Any], _ObjectMeta] | None = None,
 ) -> dict[str, Any]:
     """Convert an unwrapped Python type annotation into a JSON Schema dict."""
     if tp is Any or tp is object:
@@ -170,10 +196,10 @@ def _base_annotation_to_json_schema(
         return _enum_schema([member.value for member in tp])
 
     if _is_dataclass_type(tp):
-        return _dataclass_to_json_schema(tp, seen=seen)
+        return _dataclass_to_json_schema(tp, seen=seen, object_meta=object_meta)
 
     if is_typeddict(tp):
-        return _typeddict_to_json_schema(tp, seen=seen)
+        return _typeddict_to_json_schema(tp, seen=seen, object_meta=object_meta)
 
     origin = get_origin(tp)
     args = get_args(tp)
@@ -184,7 +210,10 @@ def _base_annotation_to_json_schema(
     if origin in (Union, types.UnionType):
         if not args:
             raise TypeError(f"Unsupported empty Union annotation: {tp!r}")
-        variants = [_annotation_to_json_schema(arg, seen=seen) for arg in args]
+        variants = [
+            _annotation_to_json_schema(arg, seen=seen, object_meta=object_meta)
+            for arg in args
+        ]
         return {"anyOf": variants}
 
     if origin in (list, Sequence):
@@ -197,7 +226,9 @@ def _base_annotation_to_json_schema(
             return {"type": "array"}
         return {
             "type": "array",
-            "items": _annotation_to_json_schema(args[0], seen=seen),
+            "items": _annotation_to_json_schema(
+                args[0], seen=seen, object_meta=object_meta
+            ),
         }
 
     if origin is tuple:
@@ -206,7 +237,9 @@ def _base_annotation_to_json_schema(
                 return {"type": "array"}
             return {
                 "type": "array",
-                "items": _annotation_to_json_schema(args[0], seen=seen),
+                "items": _annotation_to_json_schema(
+                    args[0], seen=seen, object_meta=object_meta
+                ),
             }
         raise TypeError(
             f"Unsupported tuple annotation {tp!r}: "
@@ -229,7 +262,9 @@ def _base_annotation_to_json_schema(
             return {"type": "object"}
         return {
             "type": "object",
-            "additionalProperties": _annotation_to_json_schema(args[1], seen=seen),
+            "additionalProperties": _annotation_to_json_schema(
+                args[1], seen=seen, object_meta=object_meta
+            ),
         }
 
     raise TypeError(
@@ -243,6 +278,7 @@ def _dataclass_to_json_schema(
     cls: type[Any],
     *,
     seen: frozenset[type[Any]],
+    object_meta: dict[type[Any], _ObjectMeta] | None = None,
 ) -> dict[str, Any]:
     """Convert a stdlib ``dataclass`` type into a JSON Schema object."""
     if cls in seen:
@@ -250,7 +286,21 @@ def _dataclass_to_json_schema(
             f"Recursive dataclass schema is not supported: {cls.__name__!r}"
         )
     next_seen = seen | {cls}
-    hints = _resolve_class_hints(cls)
+    meta = object_meta.get(cls) if object_meta is not None else None
+    hints: Mapping[str, Any]
+    if meta is None:
+        resolved_hints = _resolve_class_hints(cls)
+        if object_meta is not None:
+            meta = _ObjectMeta(
+                hints=types.MappingProxyType(resolved_hints),
+                allowed_keys=frozenset(resolved_hints),
+            )
+            object_meta[cls] = meta
+            hints = meta.hints
+        else:
+            hints = resolved_hints
+    else:
+        hints = meta.hints
     properties: dict[str, Any] = {}
     required: list[str] = []
 
@@ -262,7 +312,9 @@ def _dataclass_to_json_schema(
                 f"Dataclass {cls.__name__!r} field {dc_field.name!r} "
                 "is missing a type annotation."
             )
-        field_schema = _annotation_to_json_schema(hints[dc_field.name], seen=next_seen)
+        field_schema = _annotation_to_json_schema(
+            hints[dc_field.name], seen=next_seen, object_meta=object_meta
+        )
         has_default = (
             dc_field.default is not dataclasses.MISSING
             or dc_field.default_factory is not dataclasses.MISSING
@@ -304,6 +356,7 @@ def _typeddict_to_json_schema(
     cls: type[Any],
     *,
     seen: frozenset[type[Any]],
+    object_meta: dict[type[Any], _ObjectMeta] | None = None,
 ) -> dict[str, Any]:
     """Convert a ``TypedDict`` class into a JSON Schema object."""
     if cls in seen:
@@ -311,13 +364,31 @@ def _typeddict_to_json_schema(
             f"Recursive TypedDict schema is not supported: {cls.__name__!r}"
         )
     next_seen = seen | {cls}
-    hints = _resolve_class_hints(cls)
-    required_keys = _typeddict_required_keys(cls, hints)
+    meta = object_meta.get(cls) if object_meta is not None else None
+    hints: Mapping[str, Any]
+    if meta is None:
+        resolved_hints = _resolve_class_hints(cls)
+        required_keys = _typeddict_required_keys(cls, resolved_hints)
+        if object_meta is not None:
+            meta = _ObjectMeta(
+                hints=types.MappingProxyType(resolved_hints),
+                allowed_keys=frozenset(resolved_hints),
+                required_keys=required_keys,
+            )
+            object_meta[cls] = meta
+            hints = meta.hints
+        else:
+            hints = resolved_hints
+    else:
+        hints = meta.hints
+        required_keys = meta.required_keys
     properties: dict[str, Any] = {}
     required: list[str] = []
 
     for key, annotation in hints.items():
-        properties[key] = _annotation_to_json_schema(annotation, seen=next_seen)
+        properties[key] = _annotation_to_json_schema(
+            annotation, seen=next_seen, object_meta=object_meta
+        )
         if key in required_keys:
             required.append(key)
 
@@ -496,7 +567,12 @@ def _union_member_accepts(tp: Any, value: Any) -> bool:
     return isinstance(value, _JSON_SCALARS[tp])
 
 
-def _convert_union(args: Sequence[Any], value: Any) -> Any:
+def _convert_union(
+    args: Sequence[Any],
+    value: Any,
+    *,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
+) -> Any:
     """Convert *value* with the first union member that accepts it."""
     for arg in args:
         member, _ = _extract_annotated(arg)
@@ -505,22 +581,40 @@ def _convert_union(args: Sequence[Any], value: Any) -> Any:
                 return value
             continue
         try:
-            return _convert_argument(member, value)
+            return _convert_argument(member, value, object_meta=object_meta)
         except (TypeError, ValueError):
             continue
     raise TypeError(f"Argument value {value!r} matches no member of the union.")
 
 
-def _convert_object(tp: type[Any], value: Mapping[str, Any]) -> dict[str, Any]:
+def _convert_object(
+    tp: type[Any],
+    value: Mapping[str, Any],
+    *,
+    meta: _ObjectMeta | None = None,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
+) -> dict[str, Any]:
     """Convert the fields of a JSON object bound for a dataclass or TypedDict."""
-    hints = _resolve_class_hints(tp)
-    unknown = sorted(set(value) - set(hints))
-    if unknown:
+    resolved = meta
+    if resolved is None:
+        resolved = (
+            object_meta.get(tp) if object_meta is not None else None
+        ) or _resolve_object_meta(tp)
+    if not (value.keys() <= resolved.allowed_keys):
+        unknown = sorted(value.keys() - resolved.allowed_keys)
         raise TypeError(f"Unexpected fields for {tp.__name__!r}: {unknown}")
-    return {key: _convert_argument(hints[key], item) for key, item in value.items()}
+    return {
+        key: _convert_argument(resolved.hints[key], item, object_meta=object_meta)
+        for key, item in value.items()
+    }
 
 
-def _convert_argument(tp: Any, value: Any) -> Any:
+def _convert_argument(
+    tp: Any,
+    value: Any,
+    *,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
+) -> Any:
     """Convert a decoded JSON *value* into the Python type *tp* declares.
 
     The model sends JSON, so an ``Enum`` parameter arrives as its value and a
@@ -533,12 +627,13 @@ def _convert_argument(tp: Any, value: Any) -> Any:
     if _is_dataclass_type(tp) or is_typeddict(tp):
         if not isinstance(value, Mapping):
             raise TypeError(f"Expected an object for {tp.__name__!r}, got {value!r}")
-        fields = _convert_object(tp, value)
+        meta = (
+            object_meta.get(tp) if object_meta is not None else None
+        ) or _resolve_object_meta(tp)
+        fields = _convert_object(tp, value, meta=meta, object_meta=object_meta)
         if is_typeddict(tp):
-            missing = sorted(
-                _typeddict_required_keys(tp, _resolve_class_hints(tp)) - set(fields)
-            )
-            if missing:
+            if meta.required_keys and not (meta.required_keys <= fields.keys()):
+                missing = sorted(meta.required_keys - fields.keys())
                 raise TypeError(f"Missing fields for {tp.__name__!r}: {missing}")
             return fields
         return tp(**fields)
@@ -546,21 +641,27 @@ def _convert_argument(tp: Any, value: Any) -> Any:
     origin = get_origin(tp)
     args = get_args(tp)
     if origin in (Union, types.UnionType):
-        return _convert_union(args, value)
+        return _convert_union(args, value, object_meta=object_meta)
     if origin in (list, Sequence, tuple):
         if not isinstance(value, list):
             raise TypeError(f"Expected an array for {tp!r}, got {value!r}")
         if args[0] is Any:
             items = list(value)
         else:
-            items = [_convert_argument(args[0], item) for item in value]
+            items = [
+                _convert_argument(args[0], item, object_meta=object_meta)
+                for item in value
+            ]
         return tuple(items) if origin is tuple else items
     if origin in (dict, Mapping):
         if not isinstance(value, Mapping):
             raise TypeError(f"Expected an object for {tp!r}, got {value!r}")
         if args[1] is Any:
             return dict(value)
-        return {key: _convert_argument(args[1], item) for key, item in value.items()}
+        return {
+            key: _convert_argument(args[1], item, object_meta=object_meta)
+            for key, item in value.items()
+        }
     return value
 
 
@@ -668,6 +769,7 @@ def build_tool_spec(
 
     properties: dict[str, Any] = {}
     required: list[str] = []
+    object_meta: dict[type[Any], _ObjectMeta] = {}
 
     for param_name, param in sig.parameters.items():
         if param.kind is inspect.Parameter.VAR_POSITIONAL:
@@ -691,7 +793,9 @@ def build_tool_spec(
                 "is missing a type annotation."
             )
 
-        prop_schema = _annotation_to_json_schema(hints[param_name], seen=frozenset())
+        prop_schema = _annotation_to_json_schema(
+            hints[param_name], seen=frozenset(), object_meta=object_meta
+        )
 
         # Annotated string metadata takes precedence over docstring parameter docs.
         if "description" not in prop_schema and param_name in param_docs:
@@ -713,11 +817,16 @@ def build_tool_spec(
         "additionalProperties": False,
     }
 
+    frozen_object_meta: Mapping[type[Any], _ObjectMeta] = types.MappingProxyType(
+        object_meta
+    )
     is_async = _is_async_callable(fn)
 
     async def _execute(**kwargs: Any) -> str:
         kwargs = {
-            key: _convert_argument(hints[key], value) if key in properties else value
+            key: _convert_argument(hints[key], value, object_meta=frozen_object_meta)
+            if key in properties
+            else value
             for key, value in kwargs.items()
         }
         if is_async:
