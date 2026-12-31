@@ -595,7 +595,7 @@ class TestExecutionAndCoercion:
     async def test_execute_reuses_cached_class_metadata_without_get_type_hints(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from executionkit import _tool_schema
+        from executionkit import _json_schema, _tool_schema
 
         @tool
         async def batch_upsert(
@@ -610,12 +610,13 @@ class TestExecutionAndCoercion:
             )
 
         calls: list[Any] = []
-        original_get_type_hints = _tool_schema.get_type_hints
+        original_get_type_hints = _json_schema.get_type_hints
 
         def _spy_get_type_hints(*args: Any, **kwargs: Any) -> dict[str, Any]:
             calls.append((args, kwargs))
             return original_get_type_hints(*args, **kwargs)
 
+        monkeypatch.setattr(_json_schema, "get_type_hints", _spy_get_type_hints)
         monkeypatch.setattr(_tool_schema, "get_type_hints", _spy_get_type_hints)
 
         for idx in range(5):
@@ -688,16 +689,16 @@ class TestExecutionAndCoercion:
     def test_shared_non_recursive_dataclass_and_typeddict_reuse_metadata(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from executionkit import _tool_schema
+        from executionkit import _json_schema
 
         seen_classes: list[Any] = []
-        original_get_type_hints = _tool_schema.get_type_hints
+        original_get_type_hints = _json_schema.get_type_hints
 
         def _spy_get_type_hints(obj: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
             seen_classes.append(obj)
             return original_get_type_hints(obj, *args, **kwargs)
 
-        monkeypatch.setattr(_tool_schema, "get_type_hints", _spy_get_type_hints)
+        monkeypatch.setattr(_json_schema, "get_type_hints", _spy_get_type_hints)
 
         @tool
         def compare(
