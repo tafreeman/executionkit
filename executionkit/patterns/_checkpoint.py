@@ -99,6 +99,9 @@ def serialize_workflow_checkpoint(
             "input_tokens": cost.input_tokens,
             "output_tokens": cost.output_tokens,
             "llm_calls": cost.llm_calls,
+            "cached_input_tokens": cost.cached_input_tokens,
+            "cache_write_tokens": cost.cache_write_tokens,
+            "reasoning_tokens": cost.reasoning_tokens,
         },
     }
 
@@ -142,6 +145,9 @@ def deserialize_workflow_checkpoint(
             input_tokens=int(cost_data["input_tokens"]),
             output_tokens=int(cost_data["output_tokens"]),
             llm_calls=int(cost_data["llm_calls"]),
+            cached_input_tokens=int(cost_data.get("cached_input_tokens", 0)),
+            cache_write_tokens=int(cost_data.get("cache_write_tokens", 0)),
+            reasoning_tokens=int(cost_data.get("reasoning_tokens", 0)),
         ),
     )
 

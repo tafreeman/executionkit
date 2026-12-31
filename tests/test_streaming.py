@@ -155,6 +155,32 @@ async def test_provider_stream_urllib_yields_deltas_and_records_usage() -> None:
     await provider.aclose()
 
 
+async def test_provider_stream_preserves_cached_and_reasoning_usage_frames() -> None:
+    provider = _urllib_provider()
+    lines = [
+        b'data: {"choices":[{"delta":{"content":"ok"}}]}\n',
+        (
+            b'data: {"choices":[],"usage":{"prompt_tokens":1000,'
+            b'"completion_tokens":200,'
+            b'"prompt_tokens_details":{"cached_tokens":750},'
+            b'"completion_tokens_details":{"reasoning_tokens":80}}}\n'
+        ),
+        b"data: [DONE]\n",
+    ]
+    sink: list[LLMResponse] = []
+    with unittest.mock.patch(
+        "urllib.request.urlopen", return_value=_FakeHTTPResponse(lines)
+    ):
+        chunks = await _drain(provider.stream([user_message("hi")], usage_sink=sink))
+    assert chunks == ["ok"]
+    assert sink[-1].input_tokens == 1000
+    assert sink[-1].output_tokens == 200
+    assert sink[-1].cached_input_tokens == 750
+    assert sink[-1].cache_write_tokens == 0
+    assert sink[-1].reasoning_tokens == 80
+    await provider.aclose()
+
+
 async def test_provider_stream_urllib_classifies_http_error() -> None:
     provider = _urllib_provider()
     http_error = urllib.error.HTTPError(
