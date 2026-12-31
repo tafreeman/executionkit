@@ -11,7 +11,7 @@ from executionkit.patterns.consensus import consensus
 from executionkit.patterns.map_reduce import map_reduce
 from executionkit.patterns.react_loop import react_loop, stream_react_loop
 from executionkit.patterns.refine_loop import refine_loop
-from executionkit.patterns.structured import structured
+from executionkit.patterns.structured import stream_structured, structured
 
 __all__: list[str] = [
     "consensus",
@@ -19,5 +19,6 @@ __all__: list[str] = [
     "react_loop",
     "refine_loop",
     "stream_react_loop",
+    "stream_structured",
     "structured",
 ]

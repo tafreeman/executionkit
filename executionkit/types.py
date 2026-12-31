@@ -133,8 +133,22 @@ class RoundCompleteEvent:
     termination_reason: TerminationReason | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class StructuredDeltaEvent(Generic[T]):
+    """A partial or final validated structured snapshot emitted during streaming."""
+
+    value: T
+    is_final: bool = False
+    attempt: int = 1
+    round: int = 1
+
+
 StreamEvent: TypeAlias = (
-    TextDeltaEvent | ToolCallEvent | ToolResultEvent | RoundCompleteEvent
+    TextDeltaEvent
+    | ToolCallEvent
+    | ToolResultEvent
+    | RoundCompleteEvent
+    | StructuredDeltaEvent[Any]
 )
 """Union of typed events emitted by streaming multi-round patterns."""
 
@@ -212,14 +226,16 @@ def _empty_usage() -> TokenUsage:
 
 @dataclass(frozen=True, slots=True)
 class StreamingPatternResult:
-    """Result of a streaming pattern call — live text deltas or typed events.
+    """Result of a streaming pattern call — live text, structured snapshots, or events.
 
-    Unlike :class:`PatternResult`, output arrives incrementally through either
-    :attr:`text_stream` (incremental text chunks) or :attr:`event_stream`
-    (structured :data:`StreamEvent` instances covering text deltas, completed
-    tool calls, tool results, and round completions).  Single-consumer
-    semantics are enforced between ``text_stream`` and ``event_stream`` so a
-    caller cannot split or double-drain the underlying iterator.
+    Unlike :class:`PatternResult`, output arrives incrementally through
+    :attr:`text_stream` (incremental text chunks), :attr:`structured_stream`
+    (partial and final :class:`StructuredDeltaEvent` snapshots), or
+    :attr:`event_stream` (all typed :data:`StreamEvent` instances covering text
+    deltas, structured snapshots, completed tool calls, tool results, and round
+    completions).  Single-consumer semantics are enforced across
+    ``text_stream``, ``structured_stream``, and ``event_stream`` so a caller
+    cannot split or double-drain the underlying iterator.
 
     Token usage is only known once the provider emits its final usage frames,
     so :attr:`cost` is **not** meaningful until the chosen stream has been
@@ -244,6 +260,12 @@ class StreamingPatternResult:
     _usage_source: Callable[[], TokenUsage] = _empty_usage
     event_stream: AsyncIterator[StreamEvent] = field(
         default=cast("AsyncIterator[StreamEvent]", _UNSET_STREAM)
+    )
+    structured_stream: AsyncIterator[StructuredDeltaEvent[Any]] = field(
+        init=False,
+        repr=False,
+        compare=False,
+        hash=False,
     )
     _claimed: list[str] = field(
         default_factory=list, init=False, repr=False, compare=False, hash=False
@@ -275,6 +297,16 @@ class StreamingPatternResult:
                 finally:
                     await _close_stream(raw_events)
 
+            async def _project_structured_from_events() -> AsyncIterator[
+                StructuredDeltaEvent[Any]
+            ]:
+                try:
+                    async for event in raw_events:
+                        if isinstance(event, StructuredDeltaEvent):
+                            yield event
+                finally:
+                    await _close_stream(raw_events)
+
             object.__setattr__(
                 self,
                 "event_stream",
@@ -284,6 +316,13 @@ class StreamingPatternResult:
                 self,
                 "text_stream",
                 _SingleConsumerStream("text_stream", claimed, _project_text),
+            )
+            object.__setattr__(
+                self,
+                "structured_stream",
+                _SingleConsumerStream(
+                    "structured_stream", claimed, _project_structured_from_events
+                ),
             )
         else:
             raw_text = self.text_stream
@@ -302,6 +341,17 @@ class StreamingPatternResult:
                     termination_reason=TerminationReason.NATURAL,
                 )
 
+            async def _project_structured_from_text() -> AsyncIterator[
+                StructuredDeltaEvent[Any]
+            ]:
+                try:
+                    async for _ in raw_text:
+                        pass
+                finally:
+                    await _close_stream(raw_text)
+                if False:  # pragma: no cover - marks async generator type
+                    yield StructuredDeltaEvent(value=None)
+
             object.__setattr__(
                 self,
                 "text_stream",
@@ -311,6 +361,13 @@ class StreamingPatternResult:
                 self,
                 "event_stream",
                 _SingleConsumerStream("event_stream", claimed, _project_events),
+            )
+            object.__setattr__(
+                self,
+                "structured_stream",
+                _SingleConsumerStream(
+                    "structured_stream", claimed, _project_structured_from_text
+                ),
             )
 
     @property

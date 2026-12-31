@@ -15,7 +15,7 @@ tags:
 | You need a typed `dataclass`, `TypedDict`, Pydantic v2 model, or validated JSON dict/list back from the model. | You only need free-form text. |
 | Your provider supports native `response_format` (`json_schema` or `json_object`) and you want schema enforcement plus a repair fallback. | The task needs tools — use [ReAct](react-loop.md) instead. |
 | You want custom post-schema validation or bounded repair retries on malformed output. | You cannot tolerate any fallback repair call on strict latency budgets (set `max_retries=0` to disable repair). |
-| Your task fits in a single prompt-response cycle. | You need incremental token streaming (`stream=True` is rejected). |
+| Your task fits in a single prompt-response cycle (or needs progressive partial snapshots via `stream_structured()` / `stream=True`). | You need multi-turn tool calling — use `react_loop(schema=...)` or `stream_react_loop(schema=...)` instead. |
 
 ## Call flow
 

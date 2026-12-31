@@ -81,6 +81,7 @@ Engine modules:
 | `executionkit/engine/__init__.py` | Engine package marker. |
 | `executionkit/engine/convergence.py` | Score-threshold and patience-based stopping. |
 | `executionkit/engine/json_extraction.py` | JSON extraction from plain or fenced model output. |
+| `executionkit/engine/partial_json.py` | Stdlib incremental partial JSON parser for streaming structured snapshots. |
 | `executionkit/engine/messages.py` | OpenAI-format message constructors. |
 | `executionkit/engine/parallel.py` | Strict and resilient async gathering. |
 | `executionkit/engine/rate_bucket.py` | Async token bucket and retry-after penalty. |

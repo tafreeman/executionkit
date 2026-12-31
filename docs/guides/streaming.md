@@ -1,8 +1,9 @@
 # Streaming
 
-ExecutionKit can stream one provider generation as an async iterator, so you can
-show text to a user as it arrives. Patterns that need complete responses before they
-can continue, such as voting or JSON validation, are not streamed.
+ExecutionKit can stream provider generations as async iterators, so you can
+show text, tool activity, and partial structured objects to a user as tokens
+arrive. Patterns that need multiple complete samples before they can continue,
+such as consensus voting or map-reduce, are not streamed.
 
 ## Stream one generation
 
@@ -43,10 +44,55 @@ async for event in result.event_stream:
 ```
 
 A `RoundCompleteEvent` ends each round. If you only want the text, read `text_stream`
-instead. One result gives you one stream, so reading both raises `RuntimeError`.
+instead. One result gives you one stream, so reading more than one view
+(`text_stream`, `structured_stream`, or `event_stream`) raises `RuntimeError`.
 
 Tools run as you read, with the same limits and approval gate as `Kit.react()`. The
 loop raises `MaxIterationsError` when it reaches `max_rounds`.
+
+## Stream structured outputs
+
+Use `stream_structured()` (or `structured(..., stream=True)`) to receive
+deduplicated partial JSON snapshots as tokens arrive, followed by a strictly
+validated and hydrated final object:
+
+```python
+from dataclasses import dataclass
+from executionkit import Kit
+
+
+@dataclass
+class Summary:
+    title: str
+    points: list[str]
+
+
+kit = Kit(provider)
+result = await kit.stream_structured(
+    "Summarize Python context managers.",
+    schema=Summary,
+)
+
+async for event in result.structured_stream:
+    if event.is_final:
+        summary = event.value  # validated Summary instance
+    else:
+        partial = event.value  # partial dict snapshot as fields complete
+```
+
+Each `StructuredDeltaEvent` carries `value`, `is_final`, `attempt`, and `round`.
+Intermediate snapshots (`is_final=False`) are produced by ExecutionKit's
+zero-dependency stdlib partial JSON parser and never run custom `validator`
+callbacks. Full strict schema validation, hydration, and custom `validator`
+checks run only on the complete payload before emitting the final event with
+`is_final=True`. If validation fails, repair attempts stream with an
+incremented `attempt` counter so your UI can reset its partial state.
+
+`stream_react_loop()` and `Kit.stream_react_loop()` accept the same `schema`,
+`schema_name`, `strict`, `response_format`, `validator`, and
+`max_output_retries` parameters as `react_loop()`. Tool rounds emit
+`ToolCallEvent` and `ToolResultEvent` as usual, and non-tool rounds stream
+`StructuredDeltaEvent` snapshots until the validated final answer completes.
 
 ## Streams are never retried
 
@@ -67,11 +113,12 @@ frame, the token counts stay at zero even though the call itself is counted.
 
 ## Unsupported pattern flags
 
-`structured()` and `map_reduce()` accept a `stream` argument but raise `ValueError`
-when it is `True`, because parsing and validation need the complete text and the
-reduce call needs every mapped output. `consensus()`, `refine_loop()`, `react_loop()`
-and `pipe()` have no stream flag, so use their normal return values when you need
-the complete pattern.
+`map_reduce()` accepts a `stream` argument but raises `ValueError` when it is
+`True`, because the reduce call needs every mapped output. `structured()`
+supports `stream=True` with any `StreamingProvider` (raising `TypeError` for a
+non-streaming provider). `consensus()`, `refine_loop()`, `react_loop()`, and
+`pipe()` have no stream flag, so use their normal return values (or
+`stream_react_loop()` / `stream_structured()`) when you need streaming.
 
 ## Provider requirements
 
