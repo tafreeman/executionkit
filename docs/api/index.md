@@ -19,6 +19,7 @@ when a guide names it as an extension point.
 | `consensus` | Vote across independent completions. | [Patterns](core.md) |
 | `refine_loop` | Generate, score, and revise. | [Patterns](core.md) |
 | `react_loop` | Run a bounded model/tool loop. | [Patterns](core.md) |
+| `stream_react_loop` | Stream a multi-round model/tool loop as typed events or live text deltas. | [Patterns](core.md) |
 | `structured` | Parse, validate, and repair JSON. | [Patterns](core.md) |
 | `pipe` | Pass one pattern result to the next. | [Patterns](core.md) |
 | `map_reduce` | Map across inputs and reduce the results. | [Patterns](core.md) |
@@ -34,7 +35,12 @@ when a guide names it as an extension point.
 | Name | Purpose | Reference |
 |---|---|---|
 | `PatternResult` | Completed pattern value, score, cost, and metadata. | [Patterns](core.md) |
-| `StreamingPatternResult` | Async text stream with a live cost view. | [Patterns](core.md) |
+| `StreamingPatternResult` | Async text and typed event stream with a live cost view. | [Patterns](core.md) |
+| `TextDeltaEvent` | Incremental text delta emitted during a streaming round. | [Patterns](core.md) |
+| `ToolCallEvent` | Completed tool call requested by the model in a streaming round. | [Patterns](core.md) |
+| `ToolResultEvent` | Tool observation produced in a streaming round. | [Patterns](core.md) |
+| `RoundCompleteEvent` | End-of-round summary event with finish reason and cumulative cost. | [Patterns](core.md) |
+| `StreamEvent` | Union of typed events yielded by `StreamingPatternResult.event_stream`. | [Patterns](core.md) |
 | `TokenUsage` | Input-token, output-token, and call counts. | [Patterns](core.md) |
 | `Tool` | Registered async tool definition. | [Patterns](core.md) |
 | `tool` | Decorator converting a typed sync or async function into a `Tool`. | [Patterns](core.md) |

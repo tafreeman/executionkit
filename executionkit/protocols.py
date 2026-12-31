@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
@@ -12,6 +13,20 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping, Sequence
 
 MAX_PROVIDER_REPORTED_TOKENS = 1_000_000_000
+
+# Active per-attempt flag installed by FallbackProvider._stream() so streaming
+# transports can signal that non-text output (such as tool-call deltas) has
+# arrived without altering the StreamingProvider.stream() signature.
+_STREAM_COMMITTED: ContextVar[list[bool] | None] = ContextVar(
+    "_STREAM_COMMITTED", default=None
+)
+
+
+def _mark_stream_committed() -> None:
+    """Mark the current streaming attempt as having emitted committed output."""
+    flag = _STREAM_COMMITTED.get()
+    if flag is not None:
+        flag[0] = True
 
 
 def _usage_int(value: Any, field_name: str) -> int:

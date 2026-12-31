@@ -576,3 +576,645 @@ async def test_kit_stream_rejects_non_streaming_provider() -> None:
     kit = Kit(_Blocking())  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="StreamingProvider"):
         await kit.stream_consensus("question")
+
+
+# ---------------------------------------------------------------------------
+# SSE tool-call & finish_reason reassembly
+# ---------------------------------------------------------------------------
+
+
+async def test_provider_stream_urllib_reassembles_multi_index_tool_calls() -> None:
+    """Multi-chunk, multi-index delta.tool_calls and finish_reason reassemble."""
+    provider = _urllib_provider()
+    lines = [
+        b'data: {"choices":[{"delta":{"content":"Let me check. "}}]}\n',
+        (
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",'
+            b'"type":"function","function":{"name":"get_","arguments":"{\\"city\\":"}}'
+            b"]}}]}\n"
+        ),
+        (
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_2",'
+            b'"type":"function","function":{"name":"get_time",'
+            b'"arguments":"{\\"tz\\":\\"UTC\\"}"}}]}}]}\n'
+        ),
+        (
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+            b'"function":{"name":"weather","arguments":"\\"NYC\\"}"}}]}}]}\n'
+        ),
+        b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n',
+        b'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":9}}\n',
+        b"data: [DONE]\n",
+    ]
+    sink: list[LLMResponse] = []
+    with unittest.mock.patch(
+        "urllib.request.urlopen", return_value=_FakeHTTPResponse(lines)
+    ):
+        chunks = await _drain(
+            provider.stream(
+                [user_message("weather and time?")],
+                tools=[{"type": "function", "function": {"name": "get_weather"}}],
+                usage_sink=sink,
+            )
+        )
+    assert chunks == ["Let me check. "]
+    assert len(sink) == 1
+    resp = sink[0]
+    assert resp.content == "Let me check. "
+    assert resp.finish_reason == "tool_calls"
+    assert resp.input_tokens == 12
+    assert resp.output_tokens == 9
+    assert len(resp.tool_calls) == 2
+    assert resp.tool_calls[0].id == "call_1"
+    assert resp.tool_calls[0].name == "get_weather"
+    assert dict(resp.tool_calls[0].arguments) == {"city": "NYC"}
+    assert resp.tool_calls[1].id == "call_2"
+    assert resp.tool_calls[1].name == "get_time"
+    assert dict(resp.tool_calls[1].arguments) == {"tz": "UTC"}
+    await provider.aclose()
+
+
+@pytest.mark.parametrize(
+    "bad_args",
+    [
+        '{"city": "NYC"',  # truncated / malformed JSON
+        "[1, 2, 3]",  # valid JSON but not an object
+        '"just-a-string"',  # JSON string, not an object
+    ],
+)
+async def test_provider_stream_malformed_or_non_object_tool_json_raises(
+    bad_args: str,
+) -> None:
+    """Malformed or non-object streamed tool-call JSON raises ProviderError."""
+    import json
+
+    provider = _urllib_provider()
+    frame = json.dumps(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_bad",
+                                "function": {"name": "search", "arguments": bad_args},
+                            }
+                        ]
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        }
+    ).encode()
+    lines = [b"data: " + frame + b"\n", b"data: [DONE]\n"]
+    with (
+        unittest.mock.patch(
+            "urllib.request.urlopen", return_value=_FakeHTTPResponse(lines)
+        ),
+        pytest.raises(ProviderError),
+    ):
+        await _drain(provider.stream([user_message("hi")]))
+    await provider.aclose()
+
+
+async def test_provider_stream_invalid_tool_delta_structure_raises() -> None:
+    provider = _urllib_provider()
+    lines = [
+        (
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":-1,'
+            b'"id":"c1","function":{"name":"f"}}]}}]}\n'
+        ),
+        b"data: [DONE]\n",
+    ]
+    with (
+        unittest.mock.patch(
+            "urllib.request.urlopen", return_value=_FakeHTTPResponse(lines)
+        ),
+        pytest.raises(ProviderError, match="index"),
+    ):
+        await _drain(provider.stream([user_message("hi")]))
+    await provider.aclose()
+
+
+async def test_mock_provider_stream_preserves_tool_calls_and_finish_reason() -> None:
+    from executionkit import ToolCall
+
+    tc = ToolCall(id="tc_1", name="lookup", arguments={"q": "x"})
+    provider = MockProvider(
+        responses=[
+            LLMResponse(
+                content="",
+                tool_calls=(tc,),
+                finish_reason="tool_calls",
+                raw={"id": "raw_1"},
+            )
+        ]
+    )
+    sink: list[LLMResponse] = []
+    chunks = await _drain(provider.stream([user_message("hi")], usage_sink=sink))
+    assert chunks == []
+    assert len(sink) == 1
+    assert sink[0].tool_calls == (tc,)
+    assert sink[0].finish_reason == "tool_calls"
+    assert sink[0].raw == {"id": "raw_1"}
+    assert sink[0].output_tokens >= 1
+
+
+# ---------------------------------------------------------------------------
+# Typed stream events & StreamingPatternResult single-consumer semantics
+# ---------------------------------------------------------------------------
+
+
+async def test_stream_events_and_result_are_frozen_and_slotted() -> None:
+    from dataclasses import FrozenInstanceError
+
+    from executionkit import (
+        RoundCompleteEvent,
+        TerminationReason,
+        TextDeltaEvent,
+        ToolCall,
+        ToolCallEvent,
+        ToolResultEvent,
+    )
+
+    ev_text = TextDeltaEvent(delta="hi", round=1)
+    ev_call = ToolCallEvent(
+        tool_call=ToolCall(id="c1", name="add", arguments={"a": 1}), round=1
+    )
+    ev_res = ToolResultEvent(tool_call_id="c1", tool_name="add", content="2", round=1)
+    ev_done = RoundCompleteEvent(
+        round=1,
+        finish_reason="stop",
+        has_tool_calls=False,
+        cost=TokenUsage(1, 2, 1),
+        termination_reason=TerminationReason.NATURAL,
+    )
+    for ev in (ev_text, ev_call, ev_res, ev_done):
+        assert not hasattr(ev, "__dict__")
+        with pytest.raises(FrozenInstanceError):
+            ev.round = 99  # type: ignore[misc]
+
+    async def _gen() -> AsyncIterator[str]:
+        yield "ok"
+
+    res = StreamingPatternResult(text_stream=_gen())
+    assert not hasattr(res, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        res.metadata = {}  # type: ignore[misc]
+    assert await _drain(res.text_stream) == ["ok"]
+
+
+async def test_streaming_pattern_result_enforces_single_consumer() -> None:
+    async def _gen() -> AsyncIterator[str]:
+        yield "a"
+        yield "b"
+
+    # 1. Consuming text_stream blocks event_stream
+    res1 = StreamingPatternResult(text_stream=_gen())
+    assert await _drain(res1.text_stream) == ["a", "b"]
+    with pytest.raises(RuntimeError, match="already been claimed"):
+        async for _ in res1.event_stream:
+            pass
+    # Re-iterating exhausted text_stream also raises
+    with pytest.raises(RuntimeError, match="already been exhausted"):
+        async for _ in res1.text_stream:
+            pass
+
+    # 2. Consuming event_stream blocks text_stream
+    res2 = StreamingPatternResult(text_stream=_gen())
+    events = [ev async for ev in res2.event_stream]
+    assert len(events) == 3  # 2 TextDeltaEvents + 1 RoundCompleteEvent
+    with pytest.raises(RuntimeError, match="already been claimed"):
+        async for _ in res2.text_stream:
+            pass
+
+    # 3. Interleaving anext across both views raises immediately
+    res3 = StreamingPatternResult(text_stream=_gen())
+    assert await anext(res3.text_stream) == "a"
+    with pytest.raises(RuntimeError, match="already been claimed"):
+        await anext(res3.event_stream)
+    # Continuing the same owner still works
+    assert await _drain(res3.text_stream) == ["b"]
+
+    # 4. Constructor rejects neither or both streams
+    with pytest.raises(ValueError, match="requires either"):
+        StreamingPatternResult()
+    with pytest.raises(ValueError, match="not both"):
+        StreamingPatternResult(text_stream=_gen(), event_stream=res2.event_stream)
+
+
+# ---------------------------------------------------------------------------
+# Multi-round streaming ReAct loop (stream_react_loop & Kit.stream_react_loop)
+# ---------------------------------------------------------------------------
+
+
+async def test_kit_stream_react_loop_multi_round_events_and_usage() -> None:
+    """Multi-round Kit.stream_react_loop emits ordered typed events and tracks usage."""
+    from types import MappingProxyType
+
+    from executionkit import (
+        RoundCompleteEvent,
+        TerminationReason,
+        TextDeltaEvent,
+        ToolCall,
+        ToolCallEvent,
+        ToolResultEvent,
+        tool,
+    )
+
+    @tool
+    def add(a: int, b: int) -> str:
+        """Add two integers."""
+        return str(a + b)
+
+    provider = MockProvider(
+        responses=[
+            LLMResponse(
+                content="Calc:",
+                tool_calls=(ToolCall(id="c1", name="add", arguments={"a": 2, "b": 3}),),
+                finish_reason="tool_calls",
+                usage=MappingProxyType({"prompt_tokens": 10, "completion_tokens": 5}),
+            ),
+            LLMResponse(
+                content="5!",
+                finish_reason="stop",
+                usage=MappingProxyType({"prompt_tokens": 20, "completion_tokens": 4}),
+            ),
+        ]
+    )
+    kit = Kit(provider)
+    result = await kit.stream_react_loop("What is 2+3?", [add])
+    events = [ev async for ev in result.event_stream]
+
+    # Round 1: text deltas -> tool call -> tool result -> round complete
+    r1_text = [
+        ev.delta for ev in events if isinstance(ev, TextDeltaEvent) and ev.round == 1
+    ]
+    r2_text = [
+        ev.delta for ev in events if isinstance(ev, TextDeltaEvent) and ev.round == 2
+    ]
+    assert "".join(r1_text) == "Calc:"
+    assert "".join(r2_text) == "5!"
+
+    non_text = [ev for ev in events if not isinstance(ev, TextDeltaEvent)]
+    assert len(non_text) == 4
+    assert isinstance(non_text[0], ToolCallEvent)
+    assert non_text[0].round == 1
+    assert non_text[0].tool_call.name == "add"
+    assert dict(non_text[0].tool_call.arguments) == {"a": 2, "b": 3}
+
+    assert isinstance(non_text[1], ToolResultEvent)
+    assert non_text[1].round == 1
+    assert non_text[1].tool_call_id == "c1"
+    assert non_text[1].tool_name == "add"
+    assert non_text[1].content == "5"
+    assert non_text[1].blocked is False
+    assert non_text[1].rejected is False
+
+    assert isinstance(non_text[2], RoundCompleteEvent)
+    assert non_text[2].round == 1
+    assert non_text[2].finish_reason == "tool_calls"
+    assert non_text[2].has_tool_calls is True
+    assert non_text[2].termination_reason is None
+    assert non_text[2].cost == TokenUsage(input_tokens=10, output_tokens=5, llm_calls=1)
+
+    assert isinstance(non_text[3], RoundCompleteEvent)
+    assert non_text[3].round == 2
+    assert non_text[3].finish_reason == "stop"
+    assert non_text[3].has_tool_calls is False
+    assert non_text[3].termination_reason == TerminationReason.NATURAL
+    assert non_text[3].cost == TokenUsage(input_tokens=30, output_tokens=9, llm_calls=2)
+
+    assert result.cost == TokenUsage(input_tokens=30, output_tokens=9, llm_calls=2)
+    assert kit.usage == TokenUsage(input_tokens=30, output_tokens=9, llm_calls=2)
+    assert result.metadata["rounds"] == 2
+    assert result.metadata["tool_calls_made"] == 1
+    assert result.metadata["termination_reason"] == TerminationReason.NATURAL
+
+
+async def test_kit_stream_react_loop_text_stream_backwards_compat() -> None:
+    """Iterating text_stream runs tools underneath and streams all rounds' text."""
+    from types import MappingProxyType
+
+    from executionkit import ToolCall, tool
+
+    called: list[str] = []
+
+    @tool
+    def echo(msg: str) -> str:
+        """Echo msg."""
+        called.append(msg)
+        return f"echo:{msg}"
+
+    provider = MockProvider(
+        responses=[
+            LLMResponse(
+                content="Calling ",
+                tool_calls=(ToolCall(id="c1", name="echo", arguments={"msg": "hi"}),),
+                finish_reason="tool_calls",
+                usage=MappingProxyType({"prompt_tokens": 5, "completion_tokens": 3}),
+            ),
+            LLMResponse(
+                content="done.",
+                finish_reason="stop",
+                usage=MappingProxyType({"prompt_tokens": 8, "completion_tokens": 2}),
+            ),
+        ]
+    )
+    kit = Kit(provider)
+    result = await kit.stream_react_loop("run echo", [echo])
+    text = "".join(await _drain(result.text_stream))
+
+    assert called == ["hi"]
+    assert text == "Calling done."
+    assert result.cost == TokenUsage(input_tokens=13, output_tokens=5, llm_calls=2)
+    assert kit.usage == result.cost
+
+
+async def test_stream_react_loop_end_to_end_httpx_sse() -> None:
+    """End-to-end multi-round streaming ReAct loop over real Provider + httpx SSE."""
+    try:
+        import httpx
+    except ImportError:
+        pytest.skip("httpx not installed")
+
+    from executionkit import (
+        RoundCompleteEvent,
+        TextDeltaEvent,
+        ToolCallEvent,
+        ToolResultEvent,
+        tool,
+    )
+
+    @tool
+    def double(n: int) -> str:
+        """Double an integer."""
+        return str(n * 2)
+
+    round_bodies = [
+        (
+            b'data: {"choices":[{"delta":{"content":"Thinking..."}}]}\n'
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_dbl",'
+            b'"type":"function","function":{"name":"double","arguments":"{\\"n\\":"}}'
+            b"]}}]}\n"
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+            b'"function":{"arguments":"21}"}}]}}]}\n'
+            b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n'
+            b'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":6}}\n'
+            b"data: [DONE]\n"
+        ),
+        (
+            b'data: {"choices":[{"delta":{"content":"Answer is "}}]}\n'
+            b'data: {"choices":[{"delta":{"content":"42"}}]}\n'
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n'
+            b'data: {"choices":[],"usage":{"prompt_tokens":19,"completion_tokens":4}}\n'
+            b"data: [DONE]\n"
+        ),
+    ]
+    call_idx = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        body = round_bodies[call_idx]
+        call_idx += 1
+        return httpx.Response(200, content=body)
+
+    provider = _httpx_stream_provider(_handler)
+    kit = Kit(provider)
+    result = await kit.stream_react_loop("Double 21", [double])
+    events = [ev async for ev in result.event_stream]
+
+    text = "".join(ev.delta for ev in events if isinstance(ev, TextDeltaEvent))
+    tool_calls = [ev for ev in events if isinstance(ev, ToolCallEvent)]
+    tool_results = [ev for ev in events if isinstance(ev, ToolResultEvent)]
+    completions = [ev for ev in events if isinstance(ev, RoundCompleteEvent)]
+
+    assert text == "Thinking...Answer is 42"
+    assert len(tool_calls) == 1
+    assert tool_calls[0].tool_call.name == "double"
+    assert dict(tool_calls[0].tool_call.arguments) == {"n": 21}
+    assert len(tool_results) == 1
+    assert tool_results[0].content == "42"
+    assert len(completions) == 2
+    assert kit.usage == TokenUsage(input_tokens=30, output_tokens=10, llm_calls=2)
+    await provider.aclose()
+
+
+async def test_kit_stream_react_loop_approval_gate_and_call_cap() -> None:
+    """ApprovalGate blocks denied tools and max_tool_calls_per_round rejects surplus."""
+    from executionkit import (
+        ApprovalDecision,
+        ApprovalGate,
+        ApprovalRequest,
+        ToolCall,
+        ToolResultEvent,
+        tool,
+    )
+
+    executed: list[str] = []
+
+    @tool
+    def danger(action: str) -> str:
+        """Dangerous tool."""
+        executed.append(action)
+        return f"did:{action}"
+
+    def _callback(req: ApprovalRequest) -> ApprovalDecision:
+        if req.metadata["arguments"].get("action") == "drop":
+            return ApprovalDecision(approved=False, reason="forbidden")
+        return ApprovalDecision(approved=True)
+
+    provider = MockProvider(
+        responses=[
+            LLMResponse(
+                content="",
+                tool_calls=(
+                    ToolCall(id="c1", name="danger", arguments={"action": "drop"}),
+                    ToolCall(id="c2", name="danger", arguments={"action": "safe"}),
+                    ToolCall(id="c3", name="danger", arguments={"action": "extra"}),
+                ),
+                finish_reason="tool_calls",
+            ),
+            LLMResponse(content="Done"),
+        ]
+    )
+    kit = Kit(provider)
+    result = await kit.stream_react_loop(
+        "do actions",
+        [danger],
+        approval_gate=ApprovalGate(_callback),
+        max_tool_calls_per_round=2,
+    )
+    tool_results = [
+        ev async for ev in result.event_stream if isinstance(ev, ToolResultEvent)
+    ]
+    assert executed == ["safe"]
+    assert len(tool_results) == 3
+    assert tool_results[0].tool_call_id == "c1"
+    assert tool_results[0].blocked is True
+    assert tool_results[0].rejected is False
+    assert "forbidden" in tool_results[0].content
+
+    assert tool_results[1].tool_call_id == "c2"
+    assert tool_results[1].blocked is False
+    assert tool_results[1].content == "did:safe"
+
+    assert tool_results[2].tool_call_id == "c3"
+    assert tool_results[2].rejected is True
+    assert result.metadata["rejected_tool_calls"] == 1
+
+
+async def test_kit_stream_react_loop_max_rounds_and_max_cost_and_early_abort() -> None:
+    """Usage is accurately tracked on max_rounds, max_cost, and early break."""
+    from types import MappingProxyType
+
+    from executionkit import (
+        MaxIterationsError,
+        TerminationReason,
+        ToolCall,
+        ToolResultEvent,
+        tool,
+    )
+
+    @tool
+    def ping() -> str:
+        """Ping."""
+        return "pong"
+
+    tool_resp = LLMResponse(
+        content="step",
+        tool_calls=(ToolCall(id="c1", name="ping", arguments={}),),
+        finish_reason="tool_calls",
+        usage=MappingProxyType({"prompt_tokens": 10, "completion_tokens": 5}),
+    )
+
+    # 1. max_rounds exhaustion
+    kit_rounds = Kit(MockProvider(responses=[tool_resp]))
+    res_rounds = await kit_rounds.stream_react_loop("loop", [ping], max_rounds=2)
+    with pytest.raises(MaxIterationsError) as exc_info:
+        async for _ in res_rounds.event_stream:
+            pass
+    assert exc_info.value.cost == TokenUsage(
+        input_tokens=20, output_tokens=10, llm_calls=2
+    )
+    assert exc_info.value.metadata["termination_reason"] == (
+        TerminationReason.MAX_ITERATIONS
+    )
+    assert res_rounds.cost == TokenUsage(input_tokens=20, output_tokens=10, llm_calls=2)
+    assert kit_rounds.usage == res_rounds.cost
+
+    # 2. max_cost exhaustion on round 2
+    kit_cost = Kit(MockProvider(responses=[tool_resp, LLMResponse(content="never")]))
+    res_cost = await kit_cost.stream_react_loop(
+        "budget",
+        [ping],
+        max_cost=TokenUsage(llm_calls=1),
+    )
+    with pytest.raises(BudgetExhaustedError) as budget_exc:
+        async for _ in res_cost.event_stream:
+            pass
+    assert budget_exc.value.cost == TokenUsage(
+        input_tokens=10, output_tokens=5, llm_calls=1
+    )
+    assert res_cost.cost == TokenUsage(input_tokens=10, output_tokens=5, llm_calls=1)
+    assert kit_cost.usage == res_cost.cost
+
+    # 3. Early break without explicit aclose() still folds round 1 spend
+    kit_abort = Kit(MockProvider(responses=[tool_resp, LLMResponse(content="later")]))
+    res_abort = await kit_abort.stream_react_loop("abort", [ping])
+    async for ev in res_abort.event_stream:
+        if isinstance(ev, ToolResultEvent):
+            break
+    assert res_abort.cost == TokenUsage(input_tokens=10, output_tokens=5, llm_calls=1)
+    assert kit_abort.usage == TokenUsage(input_tokens=10, output_tokens=5, llm_calls=1)
+
+
+async def test_kit_stream_react_loop_provider_capability_checks() -> None:
+    """ToolCallingProvider enforced with tools; StreamingProvider always enforced."""
+    from executionkit import tool
+
+    @tool
+    def noop() -> str:
+        """No-op."""
+        return "ok"
+
+    class _StreamOnlyProvider:
+        supports_tools: bool = False
+
+        async def complete(self, messages: Any, **kwargs: Any) -> LLMResponse:
+            return LLMResponse(content="ok")
+
+        def stream(
+            self, messages: Any, *, usage_sink: Any = None, **kwargs: Any
+        ) -> AsyncIterator[str]:
+            async def _gen() -> AsyncIterator[str]:
+                yield "ok"
+                if usage_sink is not None:
+                    usage_sink.append(LLMResponse(content="ok"))
+
+            return _gen()
+
+    kit = Kit(_StreamOnlyProvider())  # type: ignore[arg-type]
+    # Without tools: allowed
+    res = await kit.stream_react_loop("hello")
+    assert "".join(await _drain(res.text_stream)) == "ok"
+
+    # With tools: rejected with TypeError
+    with pytest.raises(TypeError, match="ToolCallingProvider"):
+        await kit.stream_react_loop("hello", [noop])
+
+    # Mid-stream retry kwarg rejected
+    kit_ok = Kit(MockProvider(responses=["hi"]))
+    with pytest.raises(TypeError, match="retry"):
+        await kit_ok.stream_react_loop("hello", retry=DEFAULT_RETRY)
+
+
+async def test_stream_react_loop_trimming_summarizer_and_checkpoint() -> None:
+    """stream_react_loop honours max_history_messages, summarizer, and on_checkpoint."""
+    from executionkit import ToolCall, stream_react_loop, tool
+
+    @tool
+    def step(n: int) -> str:
+        """Step."""
+        return f"s{n}"
+
+    checkpoints: list[tuple[int, dict[str, Any]]] = []
+    summarizer_calls: list[int] = []
+
+    async def _summarize(dropped: Any) -> tuple[str, TokenUsage]:
+        summarizer_calls.append(len(dropped))
+        return "earlier steps", TokenUsage(input_tokens=3, output_tokens=2, llm_calls=1)
+
+    provider = MockProvider(
+        responses=[
+            LLMResponse(
+                content="",
+                tool_calls=(ToolCall(id="c1", name="step", arguments={"n": 1}),),
+                finish_reason="tool_calls",
+            ),
+            LLMResponse(
+                content="",
+                tool_calls=(ToolCall(id="c2", name="step", arguments={"n": 2}),),
+                finish_reason="tool_calls",
+            ),
+            LLMResponse(content="finished"),
+        ]
+    )
+    result = await stream_react_loop(
+        provider,
+        "go",
+        [step],
+        max_history_messages=3,
+        summarizer=_summarize,
+        on_checkpoint=lambda idx, state: checkpoints.append((idx, state)),
+    )
+    text = "".join(await _drain(result.text_stream))
+    assert text == "finished"
+    assert len(checkpoints) == 2
+    assert checkpoints[0][0] == 0
+    assert checkpoints[1][0] == 1
+    assert summarizer_calls  # trimming triggered summarizer on round 3
+    assert result.metadata["messages_trimmed"] >= 1
+    assert result.metadata["summarized"] >= 1
+    assert result.cost.input_tokens >= 3

@@ -41,7 +41,7 @@ from executionkit.patterns.base import (
 )
 from executionkit.patterns.consensus import consensus
 from executionkit.patterns.map_reduce import map_reduce
-from executionkit.patterns.react_loop import react_loop
+from executionkit.patterns.react_loop import react_loop, stream_react_loop
 from executionkit.patterns.refine_loop import refine_loop
 from executionkit.patterns.structured import structured
 from executionkit.planning import Plan, PlanResult, PlanStep
@@ -68,10 +68,15 @@ from executionkit.types import (
     CheckpointCallback,
     Evaluator,
     PatternResult,
+    RoundCompleteEvent,
+    StreamEvent,
     StreamingPatternResult,
     TerminationReason,
+    TextDeltaEvent,
     TokenUsage,
     Tool,
+    ToolCallEvent,
+    ToolResultEvent,
     VotingStrategy,
     tool,
 )
@@ -122,17 +127,22 @@ __all__ = [
     "ProviderError",
     "RateLimitError",
     "RetryConfig",
+    "RoundCompleteEvent",
     "RouteRule",
     "Router",
     "Step",
+    "StreamEvent",
     "StreamingPatternResult",
     "StreamingProvider",
     "TerminationReason",
+    "TextDeltaEvent",
     "TokenBucket",
     "TokenUsage",
     "Tool",
     "ToolCall",
+    "ToolCallEvent",
     "ToolCallingProvider",
+    "ToolResultEvent",
     "TraceCallback",
     "TraceCollector",
     "TraceEvent",
@@ -160,6 +170,7 @@ __all__ = [
     "refine_loop_sync",
     "run_conversation_script",
     "run_eval_suite",
+    "stream_react_loop",
     "structured",
     "structured_sync",
     "tool",

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 
+from executionkit.protocols import _mark_stream_committed
 from executionkit.provider import LLMResponse
 
 if TYPE_CHECKING:
@@ -114,6 +115,8 @@ class MockProvider:
         raw = self.responses[self._index % len(self.responses)]
         self._index += 1
         response = raw if isinstance(raw, LLMResponse) else LLMResponse(content=raw)
+        if response.tool_calls:
+            _mark_stream_committed()
         for char in response.content:
             yield char
         if usage_sink is not None:
@@ -135,15 +138,24 @@ def _mock_stream_response(response: LLMResponse) -> LLMResponse:
 
     Streaming callers record token usage after draining, so a mock must report
     non-zero output tokens.  Uses a trivial whitespace word count (min 1 for
-    non-empty content) when the canned response has no usage of its own.
+    non-empty content or tool calls) when the canned response has no usage of
+    its own, while preserving ``tool_calls``, ``finish_reason``, and ``raw``.
     """
     if response.usage:
         return response
     text = response.content
-    completion_tokens = max(1, len(text.split())) if text else 0
+    if text:
+        completion_tokens = max(1, len(text.split()))
+    elif response.tool_calls:
+        completion_tokens = len(response.tool_calls)
+    else:
+        completion_tokens = 0
     return LLMResponse(
         content=text,
+        tool_calls=response.tool_calls,
+        finish_reason=response.finish_reason,
         usage=MappingProxyType(
             {"prompt_tokens": 0, "completion_tokens": completion_tokens}
         ),
+        raw=response.raw,
     )

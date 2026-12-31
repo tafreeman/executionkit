@@ -12,7 +12,7 @@ from executionkit.errors import ExecutionKitError, error_cost
 from executionkit.patterns.base import checked_stream
 from executionkit.patterns.consensus import consensus
 from executionkit.patterns.map_reduce import map_reduce
-from executionkit.patterns.react_loop import react_loop
+from executionkit.patterns.react_loop import react_loop, stream_react_loop
 from executionkit.patterns.refine_loop import refine_loop
 from executionkit.provider import (
     LLMProvider,
@@ -22,6 +22,7 @@ from executionkit.provider import (
 )
 from executionkit.types import (
     PatternResult,
+    StreamEvent,
     StreamingPatternResult,
     TokenUsage,
     Tool,
@@ -248,28 +249,77 @@ class Kit:
         max_tokens: int | None = DEFAULT_MAX_TOKENS,
         max_cost: TokenUsage | None = None,
         trace: TraceCallback | None = None,
+        **kwargs: Any,
     ) -> StreamingPatternResult:
-        """Stream a single live model turn for *prompt*.
+        """Stream a multi-round ReAct loop for *prompt* with live tool events.
 
-        The full ReAct loop runs tools across multiple rounds and cannot be
-        expressed as one token stream, so this convenience method streams a
-        single model generation.  *tools* is accepted for parity with
-        :meth:`react` but is **not** executed (tool-call deltas carry no
-        message content).  ``result.cost`` is accurate after the stream drains
-        and folds into this Kit's :attr:`usage`.
+        Streams incremental text deltas on every model round, reassembles and
+        executes requested tools across rounds (honouring validation,
+        sandboxing, approval gates, history trimming, summarization, and
+        checkpointing), and emits typed :data:`~executionkit.types.StreamEvent`
+        instances through ``result.event_stream``.  Existing text-only callers
+        can continue iterating ``result.text_stream`` to receive live text
+        deltas across all rounds.
+
+        The provider must satisfy :class:`~executionkit.provider.StreamingProvider`;
+        when *tools* is non-empty it must also satisfy
+        :class:`~executionkit.provider.ToolCallingProvider`.  Cumulative token
+        usage folds into this Kit's :attr:`usage` as rounds complete and on
+        early abort or error.
 
         Streaming ignores :class:`~executionkit.engine.retry.RetryConfig`: the
         method takes no ``retry`` argument, because a partial stream cannot be
         replayed. A failed stream is not retried; the Kit's rate limiter still
         paces the call.
         """
-        del tools  # accepted for parity with react(); not executed when streaming
-        return await self._stream_single(
+        provider = self.provider
+        if not isinstance(provider, StreamingProvider):
+            msg = (
+                f"stream_react_loop() requires a StreamingProvider; "
+                f"{type(provider).__name__} does not implement stream()."
+            )
+            raise TypeError(msg)
+        if tools and not _provider_supports_tools(provider):
+            msg = (
+                f"stream_react_loop() with tools requires a ToolCallingProvider; "
+                f"{type(provider).__name__} does not support tool calling."
+            )
+            raise TypeError(msg)
+        await self._acquire_rate_limit()
+        result = await stream_react_loop(
+            provider,
             prompt,
+            tools,
             temperature=temperature,
             max_tokens=max_tokens,
             max_cost=max_cost,
             trace=trace,
+            **kwargs,
+        )
+        inner = result.event_stream
+        usage_source = result._usage_source
+        recorded = TokenUsage()
+
+        def _flush_usage() -> None:
+            nonlocal recorded
+            current = usage_source()
+            delta = current - recorded
+            if delta.input_tokens or delta.output_tokens or delta.llm_calls:
+                self._record(delta)
+                recorded = current
+
+        async def _folded_events() -> AsyncIterator[StreamEvent]:
+            try:
+                async for event in inner:
+                    _flush_usage()
+                    yield event
+            finally:
+                _flush_usage()
+
+        return StreamingPatternResult(
+            event_stream=_folded_events(),
+            metadata=result.metadata,
+            _usage_source=usage_source,
         )
 
     async def _stream_single(

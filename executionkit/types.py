@@ -6,19 +6,17 @@ reassignment; it does not make caller-supplied nested objects immutable.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast, overload
 
 from executionkit._constants import DEFAULT_TOOL_TIMEOUT_SECONDS
 from executionkit._tool_schema import build_tool_spec
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
-
-    from executionkit.protocols import LLMProvider
+    from executionkit.protocols import LLMProvider, ToolCall
 
 T = TypeVar("T")
 
@@ -83,8 +81,104 @@ class PatternResult(Generic[T]):
 
 
 # ---------------------------------------------------------------------------
-# StreamingPatternResult
+# Stream events and StreamingPatternResult
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TextDeltaEvent:
+    """An incremental text delta emitted by the model during streaming."""
+
+    delta: str
+    round: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallEvent:
+    """A completed, validated tool call requested by the model."""
+
+    tool_call: ToolCall
+    round: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultEvent:
+    """The observation produced by executing, blocking, or rejecting a tool call."""
+
+    tool_call_id: str
+    tool_name: str
+    content: str
+    round: int = 1
+    blocked: bool = False
+    rejected: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RoundCompleteEvent:
+    """Emitted when a model round finishes in a streaming loop."""
+
+    round: int
+    finish_reason: str = "stop"
+    has_tool_calls: bool = False
+    cost: TokenUsage = field(default_factory=TokenUsage)
+    termination_reason: TerminationReason | None = None
+
+
+StreamEvent: TypeAlias = (
+    TextDeltaEvent | ToolCallEvent | ToolResultEvent | RoundCompleteEvent
+)
+"""Union of typed events emitted by streaming multi-round patterns."""
+
+
+_UNSET_STREAM: Any = object()
+
+
+class _SingleConsumerStream(AsyncIterator[T]):
+    """Async iterator enforcing single-consumer ownership across stream views."""
+
+    __slots__ = ("_claimed", "_exhausted", "_iterator", "_name", "_source_factory")
+
+    def __init__(
+        self,
+        name: str,
+        claimed: list[str],
+        source_factory: Callable[[], AsyncIterator[T]],
+    ) -> None:
+        self._name = name
+        self._claimed = claimed
+        self._source_factory = source_factory
+        self._iterator: AsyncIterator[T] | None = None
+        self._exhausted = False
+
+    def _acquire(self) -> AsyncIterator[T]:
+        if self._exhausted:
+            raise RuntimeError(
+                f"StreamingPatternResult.{self._name} has already been exhausted; "
+                "a stream can only be consumed once."
+            )
+        if self._iterator is not None:
+            return self._iterator
+        if self._claimed:
+            owner = self._claimed[0]
+            raise RuntimeError(
+                f"StreamingPatternResult stream has already been claimed by "
+                f"{owner!r}; cannot also consume {self._name!r}."
+            )
+        self._claimed.append(self._name)
+        self._iterator = self._source_factory()
+        return self._iterator
+
+    def __aiter__(self) -> AsyncIterator[T]:
+        self._acquire()
+        return self
+
+    async def __anext__(self) -> T:
+        iterator = self._acquire()
+        try:
+            return await iterator.__anext__()
+        except StopAsyncIteration:
+            self._exhausted = True
+            raise
 
 
 def _empty_usage() -> TokenUsage:
@@ -94,13 +188,19 @@ def _empty_usage() -> TokenUsage:
 
 @dataclass(frozen=True, slots=True)
 class StreamingPatternResult:
-    """Result of a streaming pattern call — text delivered as live deltas.
+    """Result of a streaming pattern call — live text deltas or typed events.
 
-    Unlike :class:`PatternResult`, the output arrives incrementally through
-    :attr:`text_stream`, an async iterator of text chunks. Token usage is only
-    known once the provider emits its final usage frame, so :attr:`cost` is
-    **not** meaningful until ``text_stream`` has been fully consumed; reading it
-    earlier returns whatever has been recorded so far (typically zero).
+    Unlike :class:`PatternResult`, output arrives incrementally through either
+    :attr:`text_stream` (incremental text chunks) or :attr:`event_stream`
+    (structured :data:`StreamEvent` instances covering text deltas, completed
+    tool calls, tool results, and round completions).  Single-consumer
+    semantics are enforced between ``text_stream`` and ``event_stream`` so a
+    caller cannot split or double-drain the underlying iterator.
+
+    Token usage is only known once the provider emits its final usage frames,
+    so :attr:`cost` is **not** meaningful until the chosen stream has been
+    consumed; reading it earlier returns whatever has been recorded so far
+    (typically zero).
 
     The object itself is immutable — :attr:`cost` is a live view over the
     originating cost tracker rather than a stored snapshot, which is how a
@@ -108,7 +208,12 @@ class StreamingPatternResult:
     drains.
     """
 
-    text_stream: AsyncIterator[str]
+    text_stream: AsyncIterator[str] = field(
+        default=cast("AsyncIterator[str]", _UNSET_STREAM)
+    )
+    event_stream: AsyncIterator[StreamEvent] = field(
+        default=cast("AsyncIterator[StreamEvent]", _UNSET_STREAM)
+    )
     metadata: MappingProxyType[str, Any] = field(
         default_factory=lambda: MappingProxyType({})
     )
@@ -116,6 +221,67 @@ class StreamingPatternResult:
     # result reflect usage recorded *after* construction, once the stream is
     # drained. Defaults to an empty snapshot for directly-constructed results.
     _usage_source: Callable[[], TokenUsage] = _empty_usage
+    _claimed: list[str] = field(
+        default_factory=list, init=False, repr=False, compare=False, hash=False
+    )
+
+    def __post_init__(self) -> None:
+        has_text = self.text_stream is not _UNSET_STREAM
+        has_events = self.event_stream is not _UNSET_STREAM
+        if has_text and has_events:
+            raise ValueError(
+                "StreamingPatternResult accepts text_stream or event_stream, not both"
+            )
+        if not has_text and not has_events:
+            raise ValueError(
+                "StreamingPatternResult requires either text_stream or event_stream"
+            )
+
+        claimed = self._claimed
+        usage_source = self._usage_source
+
+        if has_events:
+            raw_events = self.event_stream
+
+            async def _project_text() -> AsyncIterator[str]:
+                async for event in raw_events:
+                    if isinstance(event, TextDeltaEvent):
+                        yield event.delta
+
+            object.__setattr__(
+                self,
+                "event_stream",
+                _SingleConsumerStream("event_stream", claimed, lambda: raw_events),
+            )
+            object.__setattr__(
+                self,
+                "text_stream",
+                _SingleConsumerStream("text_stream", claimed, _project_text),
+            )
+        else:
+            raw_text = self.text_stream
+
+            async def _project_events() -> AsyncIterator[StreamEvent]:
+                async for chunk in raw_text:
+                    yield TextDeltaEvent(delta=chunk, round=1)
+                yield RoundCompleteEvent(
+                    round=1,
+                    finish_reason="stop",
+                    has_tool_calls=False,
+                    cost=usage_source(),
+                    termination_reason=TerminationReason.NATURAL,
+                )
+
+            object.__setattr__(
+                self,
+                "text_stream",
+                _SingleConsumerStream("text_stream", claimed, lambda: raw_text),
+            )
+            object.__setattr__(
+                self,
+                "event_stream",
+                _SingleConsumerStream("event_stream", claimed, _project_events),
+            )
 
     @property
     def cost(self) -> TokenUsage:

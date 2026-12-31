@@ -801,3 +801,80 @@ async def test_fallback_provider_with_checked_complete_and_checked_stream() -> N
     assert text == "ok"
     assert stream_tracker.to_usage().input_tokens == 3
     assert stream_tracker.to_usage().output_tokens == 4
+
+
+async def test_fallback_stream_does_not_failover_after_tool_call_delta_frame() -> None:
+    """Once a tool-only SSE round emits a tool_calls delta, errors do not fail over."""
+    try:
+        import httpx
+    except ImportError:
+        pytest.skip("httpx not installed")
+
+    from executionkit.provider import Provider
+
+    class _PartialToolCallBody(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield (
+                b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'
+                b'"type":"function","function":{"name":"search","arguments":"{\\"q\\":"}}]}}]}\n'
+            )
+            raise httpx.ReadError("connection dropped mid tool call")
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_PartialToolCallBody(),
+        )
+
+    primary = Provider(base_url="http://localhost:1234/v1", model="m")
+    object.__setattr__(primary, "_use_httpx", True)
+    object.__setattr__(
+        primary,
+        "_client",
+        httpx.AsyncClient(transport=httpx.MockTransport(_handler)),
+    )
+    backup = _ScriptedStreamProvider(chunks=("should-not-run",))
+    fb = FallbackProvider([primary, backup])
+
+    sink: list[LLMResponse] = []
+    with pytest.raises(ProviderError, match="Transport failure"):
+        async for _ in fb.stream(
+            [{"role": "user", "content": "search"}],
+            tools=[{"type": "function", "function": {"name": "search"}}],
+            usage_sink=sink,
+        ):
+            pass
+
+    assert backup.calls == 0
+    assert sink == []
+    await primary.aclose()
+
+
+async def test_fallback_stream_tool_only_round_succeeds_without_failover() -> None:
+    """A successful tool-only round records tool_calls without failing over."""
+    from executionkit import ToolCall
+
+    tc = ToolCall(id="call_1", name="ping", arguments={"x": 1})
+    primary = MockProvider(
+        responses=[
+            LLMResponse(
+                content="",
+                tool_calls=(tc,),
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    backup = MockProvider(responses=["backup"])
+    fb = FallbackProvider([primary, backup])
+
+    sink: list[LLMResponse] = []
+    chunks = [
+        c async for c in fb.stream([{"role": "user", "content": "hi"}], usage_sink=sink)
+    ]
+    assert chunks == []
+    assert primary.call_count == 1
+    assert backup.call_count == 0
+    assert len(sink) == 1
+    assert sink[0].tool_calls == (tc,)
+    assert sink[0].finish_reason == "tool_calls"

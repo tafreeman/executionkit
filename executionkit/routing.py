@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from executionkit.errors import ProviderError, RateLimitError
 from executionkit.protocols import (
+    _STREAM_COMMITTED,
     LLMProvider,
     LLMResponse,
     StreamingProvider,
+    _mark_stream_committed,
     _provider_supports_tools,
 )
 
@@ -151,6 +153,8 @@ class FallbackProvider:
                 [] if usage_sink is not None else None
             )
             yielded = False
+            committed = [False]
+            token = _STREAM_COMMITTED.set(committed)
             try:
                 raw_stream = provider.stream(
                     messages,
@@ -162,13 +166,26 @@ class FallbackProvider:
                 )
                 async for chunk in raw_stream:
                     yielded = True
+                    committed[0] = True
                     yield chunk
             except asyncio.CancelledError:
                 raise
             except self.failover_on:
-                if yielded or index == last_index:
+                tool_output_recorded = bool(
+                    attempt_sink and any(resp.has_tool_calls for resp in attempt_sink)
+                )
+                if (
+                    yielded
+                    or committed[0]
+                    or tool_output_recorded
+                    or index == last_index
+                ):
                     raise
                 continue
+            finally:
+                _STREAM_COMMITTED.reset(token)
+                if yielded or committed[0]:
+                    _mark_stream_committed()
             if usage_sink is not None and attempt_sink:
                 usage_sink.extend(attempt_sink)
             return
