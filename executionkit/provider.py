@@ -337,8 +337,14 @@ class Provider:
         with llm_span(payload["model"]) as span:
             async for delta in iter_sse_deltas(
                 raw_lines,
-                build_response=lambda text, usage, raw: LLMResponse(
-                    content=text, usage=usage, raw=raw
+                build_response=lambda text, usage, raw, raw_tool_calls, finish_reason: (
+                    LLMResponse(
+                        content=text,
+                        tool_calls=tuple(_parse_tool_calls(raw_tool_calls)),
+                        finish_reason=finish_reason,
+                        usage=usage,
+                        raw=raw,
+                    )
                 ),
                 final_sink=final_holder,
                 model_sink=served_model,

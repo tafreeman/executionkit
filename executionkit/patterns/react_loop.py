@@ -43,13 +43,31 @@ from executionkit.patterns.base import (
     _note_truncation,
     add_usage_on_error,
     checked_complete,
+    checked_stream,
     run_checkpoint,
 )
-from executionkit.protocols import ToolCallingProvider, _provider_supports_tools
-from executionkit.types import PatternResult, TerminationReason, TokenUsage, Tool
+from executionkit.protocols import (
+    LLMResponse,
+    StreamingProvider,
+    ToolCallingProvider,
+    _provider_supports_tools,
+)
+from executionkit.types import (
+    PatternResult,
+    RoundCompleteEvent,
+    StreamEvent,
+    StreamingPatternResult,
+    TerminationReason,
+    TextDeltaEvent,
+    TokenUsage,
+    Tool,
+    ToolCallEvent,
+    ToolResultEvent,
+    _close_stream,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Mapping, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 
     from executionkit.approval import ApprovalGate
     from executionkit.engine.retry import RetryConfig
@@ -57,7 +75,7 @@ if TYPE_CHECKING:
     from executionkit.patterns._schema import StructuredValidator, StructuredValue
     from executionkit.types import CheckpointCallback
 
-__all__ = ["react_loop"]
+__all__ = ["react_loop", "stream_react_loop"]
 
 _T = TypeVar("_T")
 
@@ -226,8 +244,7 @@ async def _summarize_trimmed_window(
     ]
 
 
-def _validate_react_loop_args(
-    provider: ToolCallingProvider,
+def _validate_react_loop_bounds(
     max_rounds: int,
     max_observation_chars: int,
     tool_timeout: float | None,
@@ -236,12 +253,7 @@ def _validate_react_loop_args(
     max_tool_calls_per_round: int,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
 ) -> None:
-    """Raise ValueError / TypeError for invalid react_loop arguments."""
-    if not _provider_supports_tools(provider):
-        raise TypeError(
-            "react_loop() requires a ToolCallingProvider. "
-            "Ensure the provider has supports_tools = True."
-        )
+    """Raise ValueError for invalid numeric react_loop bounds."""
     if max_rounds < 1:
         raise ValueError(f"max_rounds must be >= 1, got {max_rounds}")
     if max_tool_calls_per_round < 1:
@@ -270,6 +282,33 @@ def _output_repair_message(error: str) -> str:
         "Your previous response did not match the required output format.\n"
         f"Error: {error}\n\n"
         "Return a corrected valid JSON response matching the required schema."
+    )
+
+
+def _validate_react_loop_args(
+    provider: ToolCallingProvider,
+    max_rounds: int,
+    max_observation_chars: int,
+    tool_timeout: float | None,
+    max_tokens: int | None,
+    max_history_messages: int | None,
+    max_tool_calls_per_round: int,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+) -> None:
+    """Raise ValueError / TypeError for invalid react_loop arguments."""
+    if not _provider_supports_tools(provider):
+        raise TypeError(
+            "react_loop() requires a ToolCallingProvider. "
+            "Ensure the provider has supports_tools = True."
+        )
+    _validate_react_loop_bounds(
+        max_rounds,
+        max_observation_chars,
+        tool_timeout,
+        max_tokens,
+        max_history_messages,
+        max_tool_calls_per_round,
+        max_output_retries,
     )
 
 
@@ -329,7 +368,8 @@ async def _execute_tool_calls_round(
     trace: TraceCallback | None = None,
     approval_gate: ApprovalGate | None = None,
     redact_trace_args: bool = True,
-) -> None:
+    round_num: int = 1,
+) -> list[ToolResultEvent]:
     """Execute one round's tool calls concurrently, appending observations."""
     policy = ToolSandboxPolicy(
         tool_timeout=tool_timeout,
@@ -337,7 +377,7 @@ async def _execute_tool_calls_round(
         max_tool_calls_per_round=max_tool_calls_per_round,
         redact_trace_args=redact_trace_args,
     )
-    await execute_tool_calls_round(
+    return await execute_tool_calls_round(
         tool_calls,
         tool_lookup,
         policy,
@@ -346,6 +386,7 @@ async def _execute_tool_calls_round(
         trace=trace,
         approval_gate=approval_gate,
         execute_call=_execute_tool_call,
+        round_num=round_num,
     )
 
 
@@ -786,4 +827,197 @@ async def react_loop(
         "react_loop() reached max_rounds without a final answer",
         cost=tracker.to_usage(),
         metadata=dict(metadata),
+    )
+
+
+async def stream_react_loop(
+    provider: StreamingProvider,
+    prompt: str | None = None,
+    tools: Sequence[Tool] = (),
+    *,
+    messages: Sequence[dict[str, Any]] | None = None,
+    max_rounds: int = _DEFAULT_MAX_ROUNDS,
+    max_observation_chars: int = _DEFAULT_MAX_OBSERVATION_CHARS,
+    tool_timeout: float | None = None,
+    max_tool_calls_per_round: int = _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
+    max_cost: TokenUsage | None = None,
+    max_history_messages: int | None = None,
+    trace: TraceCallback | None = None,
+    approval_gate: ApprovalGate | None = None,
+    redact_trace_args: bool = True,
+    on_checkpoint: CheckpointCallback | None = None,
+    summarizer: HistorySummarizer | None = None,
+) -> StreamingPatternResult:
+    """Stream a multi-round think-act-observe tool-calling loop.
+
+    Streams live text deltas on each model round via :func:`checked_stream`,
+    reassembles completed tool calls once each round's SSE stream finishes,
+    executes them using the same validation, sandboxing, approval gates,
+    history trimming, summarization, and checkpointing as :func:`react_loop`,
+    and yields typed :data:`~executionkit.types.StreamEvent` objects in order
+    through ``result.event_stream``.
+
+    Backwards-compatible text-only callers may iterate ``result.text_stream``
+    to receive live assistant text deltas across all rounds while tool rounds
+    execute underneath.  Single-consumer semantics are enforced between
+    ``text_stream`` and ``event_stream``.
+
+    Mid-stream retries are intentionally unsupported (no ``retry`` parameter),
+    because partial streams cannot be safely replayed.
+    """
+    if not isinstance(provider, StreamingProvider):
+        raise TypeError(
+            "stream_react_loop() requires a StreamingProvider. "
+            f"{type(provider).__name__} does not implement stream()."
+        )
+    if tools and not _provider_supports_tools(provider):
+        raise TypeError(
+            "stream_react_loop() with tools requires a ToolCallingProvider. "
+            "Ensure the provider has supports_tools = True."
+        )
+    _validate_react_loop_bounds(
+        max_rounds,
+        max_observation_chars,
+        tool_timeout,
+        max_tokens,
+        max_history_messages,
+        max_tool_calls_per_round,
+    )
+
+    tracker = CostTracker()
+    metadata: dict[str, Any] = {
+        "streaming": True,
+        "rounds": 0,
+        "tool_calls_made": 0,
+        "rejected_tool_calls": 0,
+        "truncated_responses": 0,
+        "truncated_observations": 0,
+        "messages_trimmed": 0,
+        "summarized": 0,
+        "termination_reason": None,
+    }
+    tool_schemas = [tool.to_schema() for tool in tools]
+    tool_lookup = _build_tool_lookup(tools)
+    history = _seed_messages(prompt, messages)
+    summary_cache: dict[int, str] = {}
+
+    async def _event_stream() -> AsyncIterator[StreamEvent]:
+        for round_num in range(1, max_rounds + 1):
+            if max_history_messages is not None:
+                active_messages = _trim_messages(history, max_history_messages)
+                if len(active_messages) < len(history):
+                    metadata["messages_trimmed"] = int(metadata["messages_trimmed"]) + 1
+                    if summarizer is not None:
+                        active_messages = await _summarize_trimmed_window(
+                            history,
+                            active_messages,
+                            summarizer,
+                            tracker,
+                            summary_cache,
+                        )
+                        metadata["summarized"] = int(metadata["summarized"]) + 1
+            else:
+                active_messages = history
+
+            round_responses: list[LLMResponse] = []
+            stream_kwargs: dict[str, Any] = {
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            }
+            if tool_schemas:
+                stream_kwargs["tools"] = tool_schemas
+
+            round_stream = await checked_stream(
+                provider,
+                active_messages,
+                tracker,
+                max_cost,
+                None,
+                trace,
+                response_sink=round_responses,
+                **stream_kwargs,
+            )
+            try:
+                async for chunk in round_stream.text_stream:
+                    yield TextDeltaEvent(delta=chunk, round=round_num)
+            finally:
+                await _close_stream(round_stream.text_stream)
+
+            response = (
+                round_responses[-1] if round_responses else LLMResponse(content="")
+            )
+            _note_truncation(response, metadata, "stream_react_loop")
+            metadata["rounds"] = round_num
+
+            if not response.has_tool_calls:
+                metadata["termination_reason"] = TerminationReason.NATURAL
+                history.append(assistant_message(response.content))
+                metadata["messages"] = tuple(history)
+                yield RoundCompleteEvent(
+                    round=round_num,
+                    finish_reason=response.finish_reason,
+                    has_tool_calls=False,
+                    cost=tracker.to_usage(),
+                    termination_reason=TerminationReason.NATURAL,
+                )
+                return
+
+            history.append(_build_assistant_message(response))
+            for tc in response.tool_calls:
+                yield ToolCallEvent(tool_call=tc, round=round_num)
+
+            tool_events = await _execute_tool_calls_round(
+                response.tool_calls,
+                tool_lookup,
+                tool_timeout,
+                max_observation_chars,
+                metadata,
+                history,
+                max_tool_calls_per_round=max_tool_calls_per_round,
+                trace=trace,
+                approval_gate=approval_gate,
+                redact_trace_args=redact_trace_args,
+                round_num=round_num,
+            )
+            for tool_event in tool_events:
+                yield tool_event
+
+            if on_checkpoint is not None:
+                checkpoint_state = build_react_checkpoint_state(
+                    round_index=round_num - 1,
+                    last_response=response.content,
+                    tool_calls=response.tool_calls,
+                    tracker=tracker,
+                    messages=history,
+                )
+                await run_checkpoint(
+                    on_checkpoint,
+                    round_num - 1,
+                    checkpoint_state,
+                    context="stream_react_loop",
+                )
+
+            metadata["messages"] = tuple(history)
+            yield RoundCompleteEvent(
+                round=round_num,
+                finish_reason=response.finish_reason,
+                has_tool_calls=True,
+                cost=tracker.to_usage(),
+                termination_reason=None,
+            )
+
+        metadata["termination_reason"] = TerminationReason.MAX_ITERATIONS
+        metadata["messages"] = tuple(history)
+        raise MaxIterationsError(
+            "stream_react_loop() reached max_rounds without a final answer",
+            cost=tracker.to_usage(),
+            metadata=dict(metadata),
+        )
+
+    return StreamingPatternResult(
+        event_stream=_event_stream(),
+        metadata=MappingProxyType(metadata),
+        _usage_source=tracker.to_usage,
     )

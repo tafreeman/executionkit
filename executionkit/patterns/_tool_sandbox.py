@@ -22,6 +22,7 @@ from executionkit.patterns._tool_dispatch import (
     partition_round_tool_calls,
     validate_tool_arguments,
 )
+from executionkit.types import ToolResultEvent
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -123,16 +124,18 @@ async def execute_tool_calls_round(
     trace: TraceCallback | None = None,
     approval_gate: ApprovalGate | None = None,
     execute_call: _SingleToolExecutor | None = None,
-) -> None:
+    round_num: int = 1,
+) -> list[ToolResultEvent]:
     """Execute one round's tool calls concurrently within ADR-015 bounds.
 
     Applies per-round call caps, trace redaction, optional approval-gate checks,
     and resilient concurrent execution while preserving deterministic transcript
-    ordering.
+    ordering.  Returns ordered :class:`~executionkit.types.ToolResultEvent`
+    instances for every executed, blocked, or rejected tool call.
     """
     run_call = execute_call or execute_sandboxed_tool_call
 
-    async def _run_one(tc: Any) -> tuple[Any, str]:
+    async def _run_one(tc: Any) -> tuple[Any, str, bool]:
         trace_args = build_trace_arguments(
             tc.arguments, redact_trace_args=policy.redact_trace_args
         )
@@ -158,8 +161,11 @@ async def execute_tool_calls_round(
             if approval_gate is not None
             else None
         )
-        if decision is not None and not decision.approved:
-            observation = format_approval_blocked_observation(tc.name, decision.reason)
+        blocked = decision is not None and not decision.approved
+        if blocked:
+            observation = format_approval_blocked_observation(
+                tc.name, decision.reason if decision is not None else ""
+            )
         else:
             observation = await run_call(
                 tc_name=tc.name,
@@ -175,11 +181,11 @@ async def execute_tool_calls_round(
                 {
                     "tool_name": tc.name,
                     "tool_call_id": tc.id,
-                    "blocked": decision is not None and not decision.approved,
+                    "blocked": blocked,
                 },
             ),
         )
-        return tc, observation
+        return tc, observation, blocked
 
     all_calls, calls, rejected_calls = partition_round_tool_calls(
         tool_calls, policy.max_tool_calls_per_round
@@ -190,6 +196,7 @@ async def execute_tool_calls_round(
     # tool-execution errors to observation strings, so this only catches the
     # unexpected. Order is preserved, so results[i] pairs with calls[i].
     results = await gather_resilient([_run_one(tc) for tc in calls])
+    result_events: list[ToolResultEvent] = []
 
     for tc, result in zip(calls, results, strict=True):
         if isinstance(result, BaseException):
@@ -199,8 +206,9 @@ async def execute_tool_calls_round(
             if not isinstance(result, Exception):
                 raise result
             observation = format_tool_failure_error(tc.name, result)
+            blocked = False
         else:
-            _, observation = result
+            _, observation, blocked = result
         metadata["tool_calls_made"] = int(metadata["tool_calls_made"]) + 1
         if observation.endswith(_TRUNCATION_MARKER):
             metadata["truncated_observations"] = (
@@ -213,17 +221,40 @@ async def execute_tool_calls_round(
                 "content": observation,
             }
         )
+        result_events.append(
+            ToolResultEvent(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                content=observation,
+                round=round_num,
+                blocked=blocked,
+                rejected=False,
+            )
+        )
 
     # Rejected surplus calls were never executed (no start/end trace events);
     # each still gets a tool-role answer so the transcript stays well-formed.
     for tc in rejected_calls:
         metadata["rejected_tool_calls"] = int(metadata["rejected_tool_calls"]) + 1
+        rejection = format_call_cap_rejection(
+            len(all_calls), policy.max_tool_calls_per_round
+        )
         messages.append(
             {
                 "role": "tool",
                 "tool_call_id": tc.id,
-                "content": format_call_cap_rejection(
-                    len(all_calls), policy.max_tool_calls_per_round
-                ),
+                "content": rejection,
             }
         )
+        result_events.append(
+            ToolResultEvent(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                content=rejection,
+                round=round_num,
+                blocked=False,
+                rejected=True,
+            )
+        )
+
+    return result_events

@@ -26,16 +26,27 @@ complete samples to compare, so the method streams a single call. The provider h
 to satisfy `StreamingProvider`, and both streaming methods raise `TypeError` when it
 does not.
 
-`stream_react_loop()` also streams a single call.
+`stream_react_loop()` runs the whole [ReAct loop](../patterns/react-loop.md) and
+streams each round. Read `event_stream` to follow the tools as well as the text:
 
 ```python
-result = await kit.stream_react_loop("Write a short status update.")
-async for chunk in result.text_stream:
-    print(chunk, end="")
+from executionkit import TextDeltaEvent, ToolCallEvent, ToolResultEvent
+
+result = await kit.stream_react_loop("What is the weather in Mobile?", [get_weather])
+async for event in result.event_stream:
+    if isinstance(event, TextDeltaEvent):
+        print(event.delta, end="")
+    elif isinstance(event, ToolCallEvent):
+        print("calling", event.tool_call.name)
+    elif isinstance(event, ToolResultEvent):
+        print("result", event.content)
 ```
 
-The method accepts `tools` so its signature matches `Kit.react()`, but it discards
-them: the model never sees them and no tool runs.
+A `RoundCompleteEvent` ends each round. If you only want the text, read `text_stream`
+instead. One result gives you one stream, so reading both raises `RuntimeError`.
+
+Tools run as you read, with the same limits and approval gate as `Kit.react()`. The
+loop raises `MaxIterationsError` when it reaches `max_rounds`.
 
 ## Streams are never retried
 
@@ -50,7 +61,8 @@ normally report final token counts only at the end of the stream, so read `cost`
 after the `async for` loop has finished.
 
 When you stream through `Kit`, the stream's usage is added to `kit.usage` when
-iteration ends or the iterator is closed. If a provider does not send a final usage
+iteration ends or the iterator is closed. To stop early, leave the loop and call
+`await result.text_stream.aclose()`. If a provider does not send a final usage
 frame, the token counts stay at zero even though the call itself is counted.
 
 ## Unsupported pattern flags
@@ -89,14 +101,15 @@ and malformed event data.
 
 ## Tool-using applications
 
-A turn that may need tools cannot be streamed, so handle it in three steps.
+Text from an early round is not the answer, because the model wrote it before it saw
+the tool results. The answer is the text of the round whose `RoundCompleteEvent` has
+`has_tool_calls=False`.
 
-1. Run `Kit.turn()` or `react_loop()` to completion.
-2. Report progress to the user through a trace callback.
-3. Stream a later text-only generation only if the extra call is worth its cost.
+`Kit.turn()` has no streaming form. To show progress while it runs, pass a trace
+callback.
 
-Do not show a streamed draft as the answer of a tool loop that has not run, because
-it was written without the tool results.
+A custom adapter that supports tools reports them at the end of its stream, as the
+`tool_calls` of the `LLMResponse` it appends to `usage_sink`.
 
 ## Related
 

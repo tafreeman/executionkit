@@ -358,8 +358,13 @@ Check these limitations before you rely on ExecutionKit in production:
 - `structured()` promises that the data parsed and passed your validator, but it
   does not check facts, so valid JSON can still be wrong.
 - Token budgets trust the token counts the provider reports.
-- `Kit.stream_consensus()` and `Kit.stream_react_loop()` each stream a single model
-  call, and they do not run voting or tools.
+- `Kit.stream_consensus()` streams a single model call without voting.
+  `Kit.stream_react_loop()` (and `stream_react_loop()`) supports multi-round
+  streaming tool loops: iterate `result.event_stream` to consume typed
+  `TextDeltaEvent`, `ToolCallEvent`, `ToolResultEvent`, and
+  `RoundCompleteEvent` objects as each round runs, or iterate
+  `result.text_stream` for backwards-compatible live text deltas across all
+  rounds.
 - Several failures at once can raise an `ExceptionGroup`, because `consensus()`,
   `map_reduce()`, and `Workflow` run calls concurrently. If any of them runs out
   of budget, you get a `BudgetExhaustedError` with the full group as its

@@ -202,6 +202,8 @@ async def checked_stream(
     budget: TokenUsage | None,
     retry: RetryConfig | None,
     trace: TraceCallback | None = None,
+    *,
+    response_sink: list[LLMResponse] | None = None,
     **kwargs: Any,
 ) -> StreamingPatternResult:
     """Budget-checked, trace-instrumented streaming completion.
@@ -304,6 +306,8 @@ async def checked_stream(
             )
             raise
         response = usage_sink[-1] if usage_sink else LLMResponse(content="")
+        if response_sink is not None:
+            response_sink.append(response)
         tracker.record_without_call(response)
         await emit_trace(
             trace,
