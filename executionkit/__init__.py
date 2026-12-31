@@ -213,12 +213,76 @@ def refine_loop_sync(
     return _run_sync(refine_loop(provider, prompt, **kwargs))
 
 
+@overload
+def react_loop_sync(
+    provider: ToolCallingProvider,
+    prompt: str,
+    tools: Sequence[Tool] = (),
+    *,
+    schema: type[_T],
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[_T], str | None | bool] | None = None,
+    max_output_retries: int = ...,
+    **kwargs: Any,
+) -> PatternResult[_T]: ...
+
+
+@overload
+def react_loop_sync(
+    provider: ToolCallingProvider,
+    prompt: str,
+    tools: Sequence[Tool] = (),
+    *,
+    schema: Mapping[str, Any],
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: StructuredValidator | None = None,
+    max_output_retries: int = ...,
+    **kwargs: Any,
+) -> PatternResult[StructuredValue]: ...
+
+
+@overload
+def react_loop_sync(
+    provider: ToolCallingProvider,
+    prompt: str,
+    tools: Sequence[Tool] = (),
+    *,
+    schema: None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: StructuredValidator,
+    max_output_retries: int = ...,
+    **kwargs: Any,
+) -> PatternResult[StructuredValue]: ...
+
+
+@overload
+def react_loop_sync(
+    provider: ToolCallingProvider,
+    prompt: str,
+    tools: Sequence[Tool] = (),
+    *,
+    schema: None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: None = None,
+    max_output_retries: int = ...,
+    **kwargs: Any,
+) -> PatternResult[str]: ...
+
+
 def react_loop_sync(
     provider: ToolCallingProvider,
     prompt: str,
     tools: Sequence[Tool] = (),
     **kwargs: Any,
-) -> PatternResult[str]:
+) -> PatternResult[Any]:
     """Synchronous wrapper for :func:`react_loop`."""
     return _run_sync(react_loop(provider, prompt, tools, **kwargs))
 

@@ -62,9 +62,19 @@ def _structured_schema_options(strict: bool) -> _SchemaCompilerOptions:
 
 
 StructuredValue = dict[str, Any] | list[Any]
+StructuredValidator = Callable[[StructuredValue], str | None | bool]
 SchemaHydrator = Callable[[StructuredValue], tuple[Any, str | None]]
 
 _DEFAULT_SCHEMA_NAME = "structured_output"
+
+
+def normalize_validation_error(result: str | None | bool) -> str | None:
+    """Normalize a validator return value into ``None`` (valid) or an error message."""
+    if result in (None, "", True):
+        return None
+    if result is False:
+        return "Validator rejected the structured output."
+    return str(result)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

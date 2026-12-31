@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, overload
 
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.compose import pipe
@@ -14,6 +14,7 @@ from executionkit.patterns.consensus import consensus
 from executionkit.patterns.map_reduce import map_reduce
 from executionkit.patterns.react_loop import react_loop
 from executionkit.patterns.refine_loop import refine_loop
+from executionkit.patterns.structured import structured
 from executionkit.provider import (
     LLMProvider,
     StreamingProvider,
@@ -28,11 +29,14 @@ from executionkit.types import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
     from types import TracebackType
 
     from executionkit.engine.rate_bucket import TokenBucket
     from executionkit.observability import TraceCallback
+    from executionkit.patterns._schema import StructuredValidator, StructuredValue
+
+_T = TypeVar("_T")
 
 
 _STREAM_CONSENSUS_TEMPERATURE = 0.9
@@ -127,9 +131,69 @@ class Kit:
         """
         return await self._run_tracked(refine_loop(self.provider, prompt, **kwargs))
 
+    @overload
+    async def react(
+        self,
+        prompt: str,
+        tools: Sequence[Tool],
+        *,
+        schema: type[_T],
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: Callable[[_T], str | None | bool] | None = None,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[_T]: ...
+
+    @overload
+    async def react(
+        self,
+        prompt: str,
+        tools: Sequence[Tool],
+        *,
+        schema: Mapping[str, Any],
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: StructuredValidator | None = None,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[StructuredValue]: ...
+
+    @overload
+    async def react(
+        self,
+        prompt: str,
+        tools: Sequence[Tool],
+        *,
+        schema: None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: StructuredValidator,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[StructuredValue]: ...
+
+    @overload
+    async def react(
+        self,
+        prompt: str,
+        tools: Sequence[Tool],
+        *,
+        schema: None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: None = None,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[str]: ...
+
     async def react(
         self, prompt: str, tools: Sequence[Tool], **kwargs: Any
-    ) -> PatternResult[str]:
+    ) -> PatternResult[Any]:
         """Run the :func:`~executionkit.patterns.react_loop.react_loop` pattern.
 
         All keyword arguments are forwarded unchanged to :func:`react_loop`.
@@ -150,12 +214,72 @@ class Kit:
             react_loop(tool_provider, prompt, tools, **kwargs)
         )
 
+    @overload
+    async def turn(
+        self,
+        user_text: str,
+        tools: Sequence[Tool] = (),
+        *,
+        schema: type[_T],
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: Callable[[_T], str | None | bool] | None = None,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[_T]: ...
+
+    @overload
+    async def turn(
+        self,
+        user_text: str,
+        tools: Sequence[Tool] = (),
+        *,
+        schema: Mapping[str, Any],
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: StructuredValidator | None = None,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[StructuredValue]: ...
+
+    @overload
+    async def turn(
+        self,
+        user_text: str,
+        tools: Sequence[Tool] = (),
+        *,
+        schema: None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: StructuredValidator,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[StructuredValue]: ...
+
+    @overload
+    async def turn(
+        self,
+        user_text: str,
+        tools: Sequence[Tool] = (),
+        *,
+        schema: None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: None = None,
+        max_output_retries: int = ...,
+        **kwargs: Any,
+    ) -> PatternResult[str]: ...
+
     async def turn(
         self,
         user_text: str,
         tools: Sequence[Tool] = (),
         **kwargs: Any,
-    ) -> PatternResult[str]:
+    ) -> PatternResult[Any]:
         """Run one conversational turn, carrying history across calls.
 
         Appends *user_text* to :attr:`messages`, runs
@@ -188,6 +312,39 @@ class Kit:
         transcript = result.metadata.get("messages")
         self.messages = list(transcript) if transcript is not None else history
         return result
+
+    @overload
+    async def structured(
+        self,
+        prompt: str,
+        *,
+        schema: type[_T],
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: Callable[[_T], str | None | bool] | None = None,
+        **kwargs: Any,
+    ) -> PatternResult[_T]: ...
+
+    @overload
+    async def structured(
+        self,
+        prompt: str,
+        *,
+        schema: Mapping[str, Any] | None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: StructuredValidator | None = None,
+        **kwargs: Any,
+    ) -> PatternResult[StructuredValue]: ...
+
+    async def structured(self, prompt: str, **kwargs: Any) -> PatternResult[Any]:
+        """Run the :func:`~executionkit.patterns.structured.structured` pattern.
+
+        All keyword arguments are forwarded unchanged to :func:`structured`.
+        """
+        return await self._run_tracked(structured(self.provider, prompt, **kwargs))
 
     async def map_reduce(
         self, inputs: Sequence[str], **kwargs: Any
