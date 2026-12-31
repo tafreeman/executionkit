@@ -362,3 +362,172 @@ class TestEstimateCost:
         assert estimate_cost(
             low_calls, input_rate=1e-6, output_rate=1e-6
         ) == estimate_cost(high_calls, input_rate=1e-6, output_rate=1e-6)
+
+    def test_discounted_cache_rates(self) -> None:
+        usage = TokenUsage(
+            input_tokens=1000,
+            output_tokens=200,
+            llm_calls=1,
+            cached_input_tokens=600,
+            cache_write_tokens=100,
+            reasoning_tokens=50,
+        )
+        # Uncached: 300 @ 3e-6, cached: 600 @ 0.3e-6, write: 100 @ 3.75e-6,
+        # output: 200 @ 15e-6.
+        cost = estimate_cost(
+            usage,
+            input_rate=3e-6,
+            output_rate=15e-6,
+            cached_input_rate=0.3e-6,
+            cache_write_rate=3.75e-6,
+        )
+        expected = 300 * 3e-6 + 600 * 0.3e-6 + 100 * 3.75e-6 + 200 * 15e-6
+        assert cost == pytest.approx(expected)
+
+    def test_omitted_cache_rates_default_to_input_rate(self) -> None:
+        usage = TokenUsage(
+            input_tokens=1000,
+            output_tokens=200,
+            cached_input_tokens=600,
+            cache_write_tokens=100,
+        )
+        assert estimate_cost(
+            usage, input_rate=3e-6, output_rate=15e-6
+        ) == pytest.approx(1000 * 3e-6 + 200 * 15e-6)
+
+    def test_uncached_input_clamped_at_zero_when_cache_exceeds_input(self) -> None:
+        usage = TokenUsage(
+            input_tokens=100,
+            output_tokens=50,
+            cached_input_tokens=120,
+            cache_write_tokens=30,
+        )
+        cost = estimate_cost(
+            usage,
+            input_rate=3e-6,
+            output_rate=15e-6,
+            cached_input_rate=0.3e-6,
+            cache_write_rate=3.75e-6,
+        )
+        expected = 0 * 3e-6 + 120 * 0.3e-6 + 30 * 3.75e-6 + 50 * 15e-6
+        assert cost == pytest.approx(expected)
+
+
+class TestCachedAndReasoningTokenAccounting:
+    def test_token_usage_defaults_add_and_sub(self) -> None:
+        empty = TokenUsage()
+        assert empty.cached_input_tokens == 0
+        assert empty.cache_write_tokens == 0
+        assert empty.reasoning_tokens == 0
+
+        a = TokenUsage(
+            input_tokens=1000,
+            output_tokens=200,
+            llm_calls=2,
+            cached_input_tokens=600,
+            cache_write_tokens=100,
+            reasoning_tokens=40,
+        )
+        b = TokenUsage(
+            input_tokens=400,
+            output_tokens=50,
+            llm_calls=1,
+            cached_input_tokens=250,
+            cache_write_tokens=25,
+            reasoning_tokens=10,
+        )
+        added = a + b
+        assert added == TokenUsage(
+            input_tokens=1400,
+            output_tokens=250,
+            llm_calls=3,
+            cached_input_tokens=850,
+            cache_write_tokens=125,
+            reasoning_tokens=50,
+        )
+        assert added - b == a
+
+    def test_cost_tracker_accumulates_cached_and_reasoning_tokens(self) -> None:
+        from executionkit.cost import CostTracker
+        from executionkit.protocols import LLMResponse
+
+        tracker = CostTracker()
+        tracker.record(
+            LLMResponse(
+                content="a",
+                usage=MappingProxyType(
+                    {
+                        "prompt_tokens": 500,
+                        "completion_tokens": 100,
+                        "prompt_tokens_details": {"cached_tokens": 300},
+                        "completion_tokens_details": {"reasoning_tokens": 40},
+                    }
+                ),
+            )
+        )
+        tracker.reserve_call()
+        tracker.record_without_call(
+            LLMResponse(
+                content="b",
+                usage=MappingProxyType(
+                    {
+                        "input_tokens": 100,
+                        "cache_read_input_tokens": 400,
+                        "cache_creation_input_tokens": 50,
+                        "output_tokens": 60,
+                    }
+                ),
+            )
+        )
+        tracker.add_usage(
+            TokenUsage(
+                input_tokens=200,
+                output_tokens=30,
+                llm_calls=1,
+                cached_input_tokens=100,
+                cache_write_tokens=20,
+                reasoning_tokens=15,
+            )
+        )
+        assert tracker.to_usage() == TokenUsage(
+            input_tokens=1250,
+            output_tokens=190,
+            llm_calls=3,
+            cached_input_tokens=800,
+            cache_write_tokens=70,
+            reasoning_tokens=55,
+        )
+
+    def test_workflow_checkpoint_round_trips_and_defaults_legacy(self) -> None:
+        from executionkit.workflow import WorkflowCheckpoint
+
+        original = WorkflowCheckpoint(
+            step_index=2,
+            outputs=MappingProxyType({"a": "ok"}),
+            cost=TokenUsage(
+                input_tokens=1000,
+                output_tokens=200,
+                llm_calls=3,
+                cached_input_tokens=600,
+                cache_write_tokens=100,
+                reasoning_tokens=50,
+            ),
+        )
+        restored = WorkflowCheckpoint.from_dict(original.to_dict())
+        assert restored == original
+
+        legacy = WorkflowCheckpoint.from_dict(
+            {
+                "step_index": 1,
+                "outputs": {"a": "ok"},
+                "cost": {"input_tokens": 10, "output_tokens": 5, "llm_calls": 1},
+            }
+        )
+        assert legacy.cost == TokenUsage(
+            input_tokens=10,
+            output_tokens=5,
+            llm_calls=1,
+            cached_input_tokens=0,
+            cache_write_tokens=0,
+            reasoning_tokens=0,
+        )

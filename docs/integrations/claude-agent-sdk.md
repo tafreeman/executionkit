@@ -122,7 +122,8 @@ messages and a prior assistant turn has no lossless representation.
 ## Usage and cost
 
 `LLMResponse` already understands Anthropic's `input_tokens` / `output_tokens`
-field names, so token counts pass through unchanged. The `total_cost_usd` value
+field names. Its `input_tokens` property adds cache reads and writes to the uncached
+count, so it covers the whole prompt. The `total_cost_usd` value
 reported by the harness is added to `usage`, and it is also set on the
 OpenTelemetry span when the `[otel]` extra is installed.
 

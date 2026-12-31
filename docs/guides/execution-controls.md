@@ -174,8 +174,12 @@ estimated = estimate_cost(
 )
 ```
 
+If your provider charges a different rate for prompt caching, pass
+`cached_input_rate` and `cache_write_rate`. Without them, cached tokens are priced at
+`input_rate`.
+
 The function performs only the arithmetic and does not validate rates, currencies,
-discounts, cached-token pricing, or model names.
+discounts, or model names.
 
 ## Trace execution
 

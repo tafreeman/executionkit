@@ -46,6 +46,8 @@ Version 2 payloads are additive over the original keys and carry:
   object at all (end events).
 * ``input_tokens`` / ``output_tokens`` (``int | None``) — per-call counts;
   ``None``, **never** a fabricated ``0``, for the half the provider omitted.
+* ``cached_input_tokens`` / ``cache_write_tokens`` / ``reasoning_tokens``
+  (``int | None``) — per-call counts, ``None`` when the provider omitted them.
 * ``finish_reason`` (``str``) and ``tool_calls`` (``list[{"name": str}]``) —
   end events.
 * ``error_type`` (``str``) and ``budget_exhausted`` (``bool``) — error
