@@ -196,6 +196,50 @@ class TestAudioPart:
         normalized = AudioPart(data="AAAA", format="WAV")
         assert normalized.format == "wav"
 
+    def test_os_registry_mime_overrides_and_x_flac(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Windows registries map .flac -> audio/x-flac, .aac -> audio/vnd.dlna.adts,
+        # .webm -> video/webm, and .csv -> application/vnd.ms-excel.
+        def _fake_windows_guess(url: str) -> tuple[str | None, None]:
+            lower = url.lower()
+            if lower.endswith(".flac"):
+                return ("audio/x-flac", None)
+            if lower.endswith(".aac"):
+                return ("audio/vnd.dlna.adts", None)
+            if lower.endswith(".webm"):
+                return ("video/webm", None)
+            if lower.endswith(".csv"):
+                return ("application/vnd.ms-excel", None)
+            return (None, None)
+
+        monkeypatch.setattr(
+            "executionkit.types.mimetypes.guess_type", _fake_windows_guess
+        )
+
+        flac_url = AudioPart.from_url("https://example.com/sample.flac?sig=1")
+        assert flac_url.format == "flac"
+        assert flac_url.media_type == "audio/flac"
+
+        aac_file = tmp_path / "voice.aac"
+        aac_file.write_bytes(b"AACBYTES")
+        aac_part = AudioPart.from_path(aac_file)
+        assert aac_part.format == "aac"
+        assert aac_part.media_type == "audio/aac"
+
+        webm_url = AudioPart.from_url("https://example.com/clip.webm")
+        assert webm_url.format == "webm"
+        assert webm_url.media_type == "audio/webm"
+
+        csv_file = tmp_path / "report.csv"
+        csv_file.write_bytes(b"a,b\n1,2\n")
+        csv_part = DocumentPart.from_path(csv_file)
+        assert csv_part.media_type == "text/csv"
+
+        explicit_x_flac = AudioPart.from_bytes(b"fLaC", media_type="audio/x-flac")
+        assert explicit_x_flac.format == "flac"
+        assert explicit_x_flac.media_type == "audio/x-flac"
+
 
 class TestDocumentPart:
     def test_from_bytes_path_and_url(self, tmp_path: Path) -> None:

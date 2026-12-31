@@ -11,7 +11,7 @@ import mimetypes
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
@@ -556,6 +556,7 @@ _AUDIO_MIME_TO_FORMAT: Final[dict[str, str]] = {
     "audio/mp3": "mp3",
     "audio/ogg": "ogg",
     "audio/flac": "flac",
+    "audio/x-flac": "flac",
     "audio/mp4": "m4a",
     "audio/m4a": "m4a",
     "audio/x-m4a": "m4a",
@@ -580,9 +581,11 @@ _SUPPORTED_DOCUMENT_MIME_TYPES: Final[frozenset[str]] = frozenset(
     }
 )
 
-# Explicit fallbacks so MIME guessing is deterministic across Linux/Windows
-# where stdlib mimetypes registries differ (e.g. .webp, .flac, .md).
-_SUFFIX_MIME_FALLBACKS: Final[dict[str, str]] = {
+# Canonical suffix mappings checked before stdlib mimetypes so MIME resolution
+# is deterministic across Linux/macOS/Windows where OS registries differ or
+# return non-canonical types (e.g. .flac -> audio/x-flac, .csv ->
+# application/vnd.ms-excel, .webm -> video/webm, .aac -> audio/vnd.dlna.adts).
+_CANONICAL_SUFFIX_MIME_TYPES: Final[dict[str, str]] = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -643,12 +646,21 @@ def _read_media_file(
     return file_path, file_path.read_bytes()
 
 
-def _guess_media_type(name: str) -> str | None:
-    guessed, _ = mimetypes.guess_type(name)
-    if guessed:
-        return guessed.lower()
-    suffix = Path(urlparse(name).path).suffix.lower()
-    return _SUFFIX_MIME_FALLBACKS.get(suffix)
+def _guess_media_type(name: str | Path) -> str | None:
+    if isinstance(name, Path):
+        suffix = name.suffix.lower()
+    else:
+        parsed = urlparse(name)
+        suffix = (
+            PurePosixPath(parsed.path).suffix.lower()
+            if parsed.scheme in {"http", "https"}
+            else Path(name).suffix.lower()
+        )
+    canonical = _CANONICAL_SUFFIX_MIME_TYPES.get(suffix)
+    if canonical is not None:
+        return canonical
+    guessed, _ = mimetypes.guess_type(str(name))
+    return guessed.lower() if guessed else None
 
 
 def _validate_url(url: str, *, allow_data_prefix: str | None = None) -> str:
@@ -747,7 +759,7 @@ class ImagePart:
     ) -> ImagePart:
         """Build an :class:`ImagePart` by reading and base64-encoding a local file."""
         file_path, data = _read_media_file(path, max_bytes=max_bytes, kind="Image")
-        resolved_type = media_type or _guess_media_type(str(file_path))
+        resolved_type = media_type or _guess_media_type(file_path)
         if not resolved_type:
             raise ValueError(f"Could not determine image MIME type for {file_path}")
         return cls.from_bytes(
@@ -838,7 +850,7 @@ class AudioPart:
     ) -> AudioPart:
         """Build an :class:`AudioPart` by reading and base64-encoding a local file."""
         file_path, data = _read_media_file(path, max_bytes=max_bytes, kind="Audio")
-        resolved_type = media_type or _guess_media_type(str(file_path))
+        resolved_type = media_type or _guess_media_type(file_path)
         if not resolved_type:
             raise ValueError(f"Could not determine audio MIME type for {file_path}")
         return cls.from_bytes(data, media_type=resolved_type, max_bytes=max_bytes)
@@ -924,7 +936,7 @@ class DocumentPart:
     ) -> DocumentPart:
         """Build a :class:`DocumentPart` by reading and base64-encoding a local file."""
         file_path, data = _read_media_file(path, max_bytes=max_bytes, kind="Document")
-        resolved_type = media_type or _guess_media_type(str(file_path))
+        resolved_type = media_type or _guess_media_type(file_path)
         if not resolved_type:
             raise ValueError(f"Could not determine document MIME type for {file_path}")
         return cls.from_bytes(
