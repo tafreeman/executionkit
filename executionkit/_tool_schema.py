@@ -31,9 +31,9 @@ from executionkit._json_schema import (
     _extract_annotated,
     _is_dataclass_type,
     _json_serializable_default,
-    _resolve_type_hints,
+    _ObjectMeta,
+    _resolve_object_meta,
     _SchemaCompilerOptions,
-    _typeddict_required_keys,
 )
 
 _TOOL_SCHEMA_OPTIONS = _SchemaCompilerOptions(
@@ -231,7 +231,12 @@ def _union_member_accepts(tp: Any, value: Any) -> bool:
     return isinstance(value, _JSON_SCALARS[tp])
 
 
-def _convert_union(args: Sequence[Any], value: Any) -> Any:
+def _convert_union(
+    args: Sequence[Any],
+    value: Any,
+    *,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
+) -> Any:
     """Convert *value* with the first union member that accepts it."""
     for arg in args:
         member, _ = _extract_annotated(arg)
@@ -240,22 +245,40 @@ def _convert_union(args: Sequence[Any], value: Any) -> Any:
                 return value
             continue
         try:
-            return _convert_argument(member, value)
+            return _convert_argument(member, value, object_meta=object_meta)
         except (TypeError, ValueError):
             continue
     raise TypeError(f"Argument value {value!r} matches no member of the union.")
 
 
-def _convert_object(tp: type[Any], value: Mapping[str, Any]) -> dict[str, Any]:
+def _convert_object(
+    tp: type[Any],
+    value: Mapping[str, Any],
+    *,
+    meta: _ObjectMeta | None = None,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
+) -> dict[str, Any]:
     """Convert the fields of a JSON object bound for a dataclass or TypedDict."""
-    hints = _resolve_type_hints(tp)
-    unknown = sorted(set(value) - set(hints))
-    if unknown:
+    resolved = meta
+    if resolved is None:
+        resolved = (
+            object_meta.get(tp) if object_meta is not None else None
+        ) or _resolve_object_meta(tp)
+    if not (value.keys() <= resolved.allowed_keys):
+        unknown = sorted(value.keys() - resolved.allowed_keys)
         raise TypeError(f"Unexpected fields for {tp.__name__!r}: {unknown}")
-    return {key: _convert_argument(hints[key], item) for key, item in value.items()}
+    return {
+        key: _convert_argument(resolved.hints[key], item, object_meta=object_meta)
+        for key, item in value.items()
+    }
 
 
-def _convert_argument(tp: Any, value: Any) -> Any:
+def _convert_argument(
+    tp: Any,
+    value: Any,
+    *,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
+) -> Any:
     """Convert a decoded JSON *value* into the Python type *tp* declares.
 
     The model sends JSON, so an ``Enum`` parameter arrives as its value and a
@@ -268,12 +291,13 @@ def _convert_argument(tp: Any, value: Any) -> Any:
     if _is_dataclass_type(tp) or is_typeddict(tp):
         if not isinstance(value, Mapping):
             raise TypeError(f"Expected an object for {tp.__name__!r}, got {value!r}")
-        fields = _convert_object(tp, value)
+        meta = (
+            object_meta.get(tp) if object_meta is not None else None
+        ) or _resolve_object_meta(tp)
+        fields = _convert_object(tp, value, meta=meta, object_meta=object_meta)
         if is_typeddict(tp):
-            missing = sorted(
-                _typeddict_required_keys(tp, _resolve_type_hints(tp)) - set(fields)
-            )
-            if missing:
+            if meta.required_keys and not (meta.required_keys <= fields.keys()):
+                missing = sorted(meta.required_keys - fields.keys())
                 raise TypeError(f"Missing fields for {tp.__name__!r}: {missing}")
             return fields
         return tp(**fields)
@@ -281,21 +305,27 @@ def _convert_argument(tp: Any, value: Any) -> Any:
     origin = get_origin(tp)
     args = get_args(tp)
     if origin in (Union, types.UnionType):
-        return _convert_union(args, value)
+        return _convert_union(args, value, object_meta=object_meta)
     if origin in (list, Sequence, tuple):
         if not isinstance(value, list):
             raise TypeError(f"Expected an array for {tp!r}, got {value!r}")
         if args[0] is Any:
             items = list(value)
         else:
-            items = [_convert_argument(args[0], item) for item in value]
+            items = [
+                _convert_argument(args[0], item, object_meta=object_meta)
+                for item in value
+            ]
         return tuple(items) if origin is tuple else items
     if origin in (dict, Mapping):
         if not isinstance(value, Mapping):
             raise TypeError(f"Expected an object for {tp!r}, got {value!r}")
         if args[1] is Any:
             return dict(value)
-        return {key: _convert_argument(args[1], item) for key, item in value.items()}
+        return {
+            key: _convert_argument(args[1], item, object_meta=object_meta)
+            for key, item in value.items()
+        }
     return value
 
 
@@ -403,6 +433,7 @@ def build_tool_spec(
 
     properties: dict[str, Any] = {}
     required: list[str] = []
+    object_meta: dict[type[Any], _ObjectMeta] = {}
 
     for param_name, param in sig.parameters.items():
         if param.kind is inspect.Parameter.VAR_POSITIONAL:
@@ -427,7 +458,10 @@ def build_tool_spec(
             )
 
         prop_schema = _annotation_to_json_schema(
-            hints[param_name], seen=frozenset(), options=_TOOL_SCHEMA_OPTIONS
+            hints[param_name],
+            seen=frozenset(),
+            options=_TOOL_SCHEMA_OPTIONS,
+            object_meta=object_meta,
         )
 
         # Annotated string metadata takes precedence over docstring parameter docs.
@@ -450,11 +484,16 @@ def build_tool_spec(
         "additionalProperties": False,
     }
 
+    frozen_object_meta: Mapping[type[Any], _ObjectMeta] = types.MappingProxyType(
+        object_meta
+    )
     is_async = _is_async_callable(fn)
 
     async def _execute(**kwargs: Any) -> str:
         kwargs = {
-            key: _convert_argument(hints[key], value) if key in properties else value
+            key: _convert_argument(hints[key], value, object_meta=frozen_object_meta)
+            if key in properties
+            else value
             for key, value in kwargs.items()
         }
         if is_async:

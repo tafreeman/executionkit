@@ -592,6 +592,135 @@ class TestExecutionAndCoercion:
         dc_out = await bad_dc.execute()
         assert "_UnserializableDataclass" in dc_out
 
+    async def test_execute_reuses_cached_class_metadata_without_get_type_hints(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from executionkit import _json_schema, _tool_schema
+
+        @tool
+        async def batch_upsert(
+            people: list[_Person],
+            filters: list[_FilterDict],
+            partials: list[_PartialFilterDict],
+            either: _Person | _FilterDict,
+        ) -> str:
+            """Upsert nested dataclasses and TypedDicts."""
+            return (
+                f"{len(people)}:{len(filters)}:{len(partials)}:{type(either).__name__}"
+            )
+
+        calls: list[Any] = []
+        original_get_type_hints = _json_schema.get_type_hints
+
+        def _spy_get_type_hints(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            calls.append((args, kwargs))
+            return original_get_type_hints(*args, **kwargs)
+
+        monkeypatch.setattr(_json_schema, "get_type_hints", _spy_get_type_hints)
+        monkeypatch.setattr(_tool_schema, "get_type_hints", _spy_get_type_hints)
+
+        for idx in range(5):
+            out = await batch_upsert.execute(
+                people=[
+                    {"name": f"Ada-{idx}", "address": {"city": "Paris"}},
+                    {
+                        "name": f"Grace-{idx}",
+                        "address": {"city": "New York", "zip_code": "10001"},
+                        "tags": ["compiler"],
+                    },
+                ],
+                filters=[{"field": "city"}, {"field": "name", "limit": idx}],
+                partials=[{"query": "ada"}, {"query": "grace", "offset": idx}],
+                either={"field": "tag"}
+                if idx % 2 == 0
+                else {
+                    "name": "Linus",
+                    "address": {"city": "Helsinki"},
+                },
+            )
+            expected_type = "dict" if idx % 2 == 0 else "_Person"
+            assert out == f"2:2:2:{expected_type}"
+
+        assert calls == []
+
+        with pytest.raises(TypeError, match="Unexpected fields for '_Address'"):
+            await batch_upsert.execute(
+                people=[{"name": "Ada", "address": {"city": "Paris", "extra": 1}}],
+                filters=[],
+                partials=[],
+                either={"field": "x"},
+            )
+
+        with pytest.raises(TypeError, match="Missing fields for '_FilterDict'"):
+            await batch_upsert.execute(
+                people=[],
+                filters=[{"limit": 10}],
+                partials=[],
+                either={"field": "x"},
+            )
+
+        with pytest.raises(TypeError, match="Missing fields for '_PartialFilterDict'"):
+            await batch_upsert.execute(
+                people=[],
+                filters=[],
+                partials=[{"offset": 5}],
+                either={"field": "x"},
+            )
+
+        assert calls == []
+
+    def test_convert_argument_fallback_without_object_meta(self) -> None:
+        from executionkit import _tool_schema
+
+        person = _tool_schema._convert_argument(
+            _Person, {"name": "Ada", "address": {"city": "Paris"}}
+        )
+        assert person == _Person(name="Ada", address=_Address(city="Paris"))
+
+        flt = _tool_schema._convert_argument(_FilterDict, {"field": "city"})
+        assert flt == {"field": "city"}
+
+        with pytest.raises(TypeError, match="Missing fields for '_FilterDict'"):
+            _tool_schema._convert_argument(_FilterDict, {"limit": 5})
+
+        with pytest.raises(TypeError, match="Unexpected fields for '_Address'"):
+            _tool_schema._convert_object(_Address, {"city": "Paris", "extra": 1})
+
+    def test_shared_non_recursive_dataclass_and_typeddict_reuse_metadata(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from executionkit import _json_schema
+
+        seen_classes: list[Any] = []
+        original_get_type_hints = _json_schema.get_type_hints
+
+        def _spy_get_type_hints(obj: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            seen_classes.append(obj)
+            return original_get_type_hints(obj, *args, **kwargs)
+
+        monkeypatch.setattr(_json_schema, "get_type_hints", _spy_get_type_hints)
+
+        @tool
+        def compare(
+            home: _Address,
+            work: _Address,
+            primary: _FilterDict,
+            secondary: _FilterDict,
+        ) -> str:
+            """Compare two addresses and two filters."""
+            return f"{home.city}:{work.city}:{primary['field']}:{secondary['field']}"
+
+        assert seen_classes.count(_Address) == 1
+        assert seen_classes.count(_FilterDict) == 1
+        assert (
+            compare.parameters["properties"]["home"]
+            == compare.parameters["properties"]["work"]
+        )
+        assert (
+            compare.parameters["properties"]["primary"]
+            == compare.parameters["properties"]["secondary"]
+        )
+
 
 # ---------------------------------------------------------------------------
 # Error handling on unsupported signatures / types / metadata
