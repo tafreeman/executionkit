@@ -383,24 +383,55 @@ def _resolve_callable_hints(fn: Callable[..., Any], fn_name: str) -> dict[str, A
         ) from exc
 
 
+def _is_run_context_annotation(annotation: Any, context_type: type[Any]) -> bool:
+    """Return True if *annotation* is ``RunContext`` or ``RunContext[T]``.
+
+    Handles optional ``Annotated`` wrappers and ``RunContext[T] | None``
+    unions so optional context parameters with a ``None`` default are also
+    recognised.
+    """
+    unwrapped, _ = _extract_annotated(annotation, collect_descriptions=False)
+    if unwrapped is context_type or get_origin(unwrapped) is context_type:
+        return True
+    origin = get_origin(unwrapped)
+    if origin in (Union, types.UnionType):
+        non_none = [arg for arg in get_args(unwrapped) if arg is not type(None)]
+        if len(non_none) == 1:
+            inner, _ = _extract_annotated(non_none[0], collect_descriptions=False)
+            return inner is context_type or get_origin(inner) is context_type
+    return False
+
+
 def build_tool_spec(
     fn: Callable[..., Any],
     *,
     name: str | None = None,
     description: str | None = None,
-) -> tuple[str, str, dict[str, Any], Callable[..., Awaitable[str]]]:
-    """Inspect *fn* and return ``(name, description, parameters_schema, execute)``.
+    context_type: type[Any] | None = None,
+) -> tuple[str, str, dict[str, Any], Callable[..., Awaitable[str]], str | None, bool]:
+    """Inspect *fn* and return tool metadata, JSON schema, and executor.
+
+    Returns ``(name, description, parameters_schema, execute, context_param,
+    context_required)``.
 
     Raises:
         TypeError: If *fn* is not callable, has unsupported signature kinds
             (``*args``, ``**kwargs``, positional-only), has missing/unresolvable
-            type annotations, or uses an unsupported parameter type.
+            type annotations, declares more than one ``RunContext`` parameter,
+            or uses an unsupported parameter type.
         ValueError: If the resolved tool name or description is empty, or if a
             parameter schema contains an invalid type definition (e.g., empty
             Enum or recursive dataclass/TypedDict).
     """
     if not callable(fn):
         raise TypeError(f"Expected a callable, got {type(fn).__name__}")
+
+    if context_type is None:
+        from executionkit.types import RunContext
+
+        resolved_context_type: type[Any] = RunContext
+    else:
+        resolved_context_type = context_type
 
     raw_name = getattr(fn, "__name__", None)
     tool_name = name if name is not None else raw_name
@@ -434,6 +465,8 @@ def build_tool_spec(
     properties: dict[str, Any] = {}
     required: list[str] = []
     object_meta: dict[type[Any], _ObjectMeta] = {}
+    context_param: str | None = None
+    context_required: bool = False
 
     for param_name, param in sig.parameters.items():
         if param.kind is inspect.Parameter.VAR_POSITIONAL:
@@ -456,6 +489,17 @@ def build_tool_spec(
                 f"Tool function {tool_name!r} parameter {param_name!r} "
                 "is missing a type annotation."
             )
+
+        if _is_run_context_annotation(hints[param_name], resolved_context_type):
+            if context_param is not None:
+                raise TypeError(
+                    f"Tool function {tool_name!r} declares multiple RunContext "
+                    f"parameters ({context_param!r} and {param_name!r}); "
+                    "at most one RunContext parameter is allowed."
+                )
+            context_param = param_name
+            context_required = param.default is inspect.Parameter.empty
+            continue
 
         prop_schema = _annotation_to_json_schema(
             hints[param_name],
@@ -502,4 +546,11 @@ def build_tool_spec(
             result = await asyncio.to_thread(fn, **kwargs)
         return _coerce_tool_result(result)
 
-    return tool_name, tool_description, parameters_schema, _execute
+    return (
+        tool_name,
+        tool_description,
+        parameters_schema,
+        _execute,
+        context_param,
+        context_required,
+    )

@@ -43,6 +43,7 @@ when a guide names it as an extension point.
 | `StreamEvent` | Union of typed events yielded by `StreamingPatternResult.event_stream`. | [Patterns](core.md) |
 | `TokenUsage` | Input-token, output-token, and call counts. | [Patterns](core.md) |
 | `Tool` | Registered async tool definition. | [Patterns](core.md) |
+| `RunContext` | Read-only per-tool-call runtime dependency and metadata container. | [Patterns](core.md) |
 | `tool` | Decorator converting a typed sync or async function into a `Tool`. | [Patterns](core.md) |
 | `VotingStrategy` | `majority` or `unanimous`. | [Patterns](core.md) |
 | `TerminationReason` | Reason a loop stopped. | [Patterns](core.md) |
