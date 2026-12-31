@@ -13,6 +13,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - OpenTelemetry spans for model calls carry the standard `gen_ai.*` attributes,
   as defined in the GenAI conventions v0.1.0. A failed call also sets
   `error.type`.
+- `TokenUsage`, `CostTracker`, trace events and `TraceCollector.summary()` count
+  cached input, cache-write and reasoning tokens. `estimate_cost()` takes
+  `cached_input_rate` and `cache_write_rate`, and both default to `input_rate`.
+
+### Changed
+
+- When a provider reports Anthropic's cache fields, `LLMResponse.input_tokens`
+  now includes cache reads and writes. Input budgets count those tokens too, so a
+  call with a large cached prompt uses up its budget sooner.
 
 ### Security
 

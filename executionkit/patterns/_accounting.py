@@ -17,6 +17,12 @@ from executionkit.errors import (
     set_error_cost,
 )
 from executionkit.observability import TRACE_SCHEMA_VERSION
+from executionkit.protocols import (
+    _extract_cache_write_tokens,
+    _extract_cached_input_tokens,
+    _extract_reasoning_tokens,
+    _optional_usage_int,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -141,14 +147,28 @@ def _served_model(response: LLMResponse) -> str | None:
     return None
 
 
-def _response_usage(response: LLMResponse) -> tuple[int | None, int | None, bool]:
-    """Return ``(input_tokens, output_tokens, usage_reported)`` for one call."""
+def _response_usage(
+    response: LLMResponse,
+) -> tuple[int | None, int | None, int | None, int | None, int | None, bool]:
+    """Return ``(input, output, cached_input, cache_write, reasoning, reported)``."""
     usage = response.usage
-    has_input = "input_tokens" in usage or "prompt_tokens" in usage
+    cached_input = _extract_cached_input_tokens(usage)
+    cache_write = _extract_cache_write_tokens(usage)
+    reasoning = _extract_reasoning_tokens(usage)
+    has_anthropic_cache = (
+        _optional_usage_int(usage, "cache_read_input_tokens") is not None
+        or cache_write is not None
+    )
+    has_input = (
+        "input_tokens" in usage or "prompt_tokens" in usage or has_anthropic_cache
+    )
     has_output = "output_tokens" in usage or "completion_tokens" in usage
     return (
         response.input_tokens if has_input else None,
         response.output_tokens if has_output else None,
+        cached_input,
+        cache_write,
+        reasoning,
         bool(usage),
     )
 
@@ -226,7 +246,14 @@ def build_call_end_payload(
     streaming: bool = False,
 ) -> dict[str, Any]:
     """Build the schema-v2 ``llm_call_end`` trace payload for a completed call."""
-    input_tokens, output_tokens, usage_reported = _response_usage(response)
+    (
+        input_tokens,
+        output_tokens,
+        cached_input_tokens,
+        cache_write_tokens,
+        reasoning_tokens,
+        usage_reported,
+    ) = _response_usage(response)
     payload: dict[str, Any] = {
         "schema_version": TRACE_SCHEMA_VERSION,
         "call_id": call_id,
@@ -240,6 +267,9 @@ def build_call_end_payload(
         "usage_reported": usage_reported,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
+        "cached_input_tokens": cached_input_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "reasoning_tokens": reasoning_tokens,
         "finish_reason": response.finish_reason,
         "tool_calls": _tool_call_names(response),
         "cost": tracker.to_usage(),

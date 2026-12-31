@@ -503,3 +503,106 @@ async def test_call_record_to_jsonable_round_trips() -> None:
     )
     assert record.ok is True
     assert json.loads(json.dumps(record.to_jsonable()))["input_tokens"] is None
+
+
+async def test_collector_propagates_cached_and_reasoning_tokens_and_coverage() -> None:
+    openai_resp = LLMResponse(
+        content="a",
+        usage=MappingProxyType(
+            {
+                "prompt_tokens": 1000,
+                "completion_tokens": 200,
+                "prompt_tokens_details": {"cached_tokens": 800},
+                "completion_tokens_details": {"reasoning_tokens": 50},
+            }
+        ),
+    )
+    anthropic_resp = LLMResponse(
+        content="b",
+        usage=MappingProxyType(
+            {
+                "input_tokens": 100,
+                "cache_read_input_tokens": 400,
+                "cache_creation_input_tokens": 50,
+                "output_tokens": 60,
+            }
+        ),
+    )
+    plain_resp = _used_response(input_tokens=50, output_tokens=10)
+
+    collector = TraceCollector()
+    tracker = CostTracker()
+    provider = MockProvider(responses=[openai_resp, anthropic_resp, plain_resp])
+    for _ in range(3):
+        await checked_complete(
+            provider, _messages(), tracker, None, _NO_RETRY, collector
+        )
+
+    r0, r1, r2 = collector.records
+    assert (r0.input_tokens, r0.cached_input_tokens, r0.cache_write_tokens) == (
+        1000,
+        800,
+        None,
+    )
+    assert r0.reasoning_tokens == 50
+
+    assert (r1.input_tokens, r1.cached_input_tokens, r1.cache_write_tokens) == (
+        550,
+        400,
+        50,
+    )
+    assert r1.reasoning_tokens is None
+
+    assert (r2.cached_input_tokens, r2.cache_write_tokens, r2.reasoning_tokens) == (
+        None,
+        None,
+        None,
+    )
+
+    jsonable = collector.to_jsonable()
+    assert jsonable[0]["cached_input_tokens"] == 800
+    assert jsonable[0]["cache_write_tokens"] is None
+    assert jsonable[0]["reasoning_tokens"] == 50
+    assert jsonable[1]["cache_write_tokens"] == 50
+
+    summary = collector.summary(
+        input_rate=3e-6,
+        output_rate=15e-6,
+        cached_input_rate=0.3e-6,
+        cache_write_rate=3.75e-6,
+    )
+    usage = summary["usage"]
+    assert usage["input_tokens"] == 1600
+    assert usage["output_tokens"] == 270
+    assert usage["cached_input_tokens"] == 1200
+    assert usage["cache_write_tokens"] == 50
+    assert usage["reasoning_tokens"] == 50
+    assert usage["calls_with_cached_input_tokens"] == 2
+    assert usage["calls_missing_cached_input_tokens"] == 1
+    assert usage["calls_with_cache_write_tokens"] == 1
+    assert usage["calls_missing_cache_write_tokens"] == 2
+    assert usage["calls_with_reasoning_tokens"] == 1
+    assert usage["calls_missing_reasoning_tokens"] == 2
+
+    cost = summary["cost"]
+    assert cost["cached_input_rate"] == 0.3e-6
+    assert cost["cache_write_rate"] == 3.75e-6
+    # r0: 200*3e-6 + 800*0.3e-6 + 200*15e-6
+    # r1: 100*3e-6 + 400*0.3e-6 + 50*3.75e-6 + 60*15e-6
+    # r2: 50*3e-6 + 10*15e-6
+    expected_cost = (
+        (200 + 100 + 50) * 3e-6
+        + (800 + 400) * 0.3e-6
+        + 50 * 3.75e-6
+        + (200 + 60 + 10) * 15e-6
+    )
+    assert cost["cost_usd"] == pytest.approx(expected_cost)
+    json.dumps(summary)
+
+
+def test_collector_summary_rejects_cache_rates_without_base_rates() -> None:
+    collector = TraceCollector()
+    with pytest.raises(ValueError, match="require input_rate and output_rate"):
+        collector.summary(cached_input_rate=0.3e-6)
+    with pytest.raises(ValueError, match="require input_rate and output_rate"):
+        collector.summary(cache_write_rate=3.75e-6)
