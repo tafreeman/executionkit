@@ -42,6 +42,7 @@ LAYERS: Final[dict[str, tuple[str, ...]]] = {
         "_constants",
         "protocols",
         "_redaction",
+        "_json_schema",
         "_tool_schema",
     ),
     "providers": ("provider", "_http_transport", "_sse_stream", "claude_sdk", "_mock"),
