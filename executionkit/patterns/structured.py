@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
@@ -12,7 +11,13 @@ from executionkit.engine.messages import user_message
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.errors import PatternError
 from executionkit.patterns._schema import (
+    StructuredValidator as StructuredValidator,
+)
+from executionkit.patterns._schema import (
     StructuredValue as StructuredValue,
+)
+from executionkit.patterns._schema import (
+    normalize_validation_error as _normalize_validation_error,
 )
 from executionkit.patterns._schema import resolve_schema
 from executionkit.patterns.base import add_usage_on_error, checked_complete
@@ -20,13 +25,11 @@ from executionkit.protocols import LLMProvider  # noqa: TC001
 from executionkit.types import PatternResult, TokenUsage
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from executionkit.observability import TraceCallback
 
 _T = TypeVar("_T")
-
-StructuredValidator = Callable[[StructuredValue], str | None | bool]
-"""Return ``None``, ``True``, or ``""`` to accept a value; otherwise return
-``False`` or an error string to trigger repair."""
 
 
 def _json_prompt(prompt: str) -> str:
@@ -35,14 +38,6 @@ def _json_prompt(prompt: str) -> str:
         "Do not include markdown fences or extra commentary.\n\n"
         f"{prompt}"
     )
-
-
-def _normalize_validation_error(result: str | None | bool) -> str | None:
-    if result in (None, "", True):
-        return None
-    if result is False:
-        return "Validator rejected the structured output."
-    return str(result)
 
 
 @overload

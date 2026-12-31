@@ -9,7 +9,9 @@ methods, and the ``stream=True`` guards on aggregating patterns.
 
 from __future__ import annotations
 
+import asyncio
 import email.message
+import gc
 import io
 import logging
 import unittest.mock
@@ -22,6 +24,7 @@ from executionkit import (
     DEFAULT_RETRY,
     BudgetExhaustedError,
     CostTracker,
+    FallbackProvider,
     Kit,
     MockProvider,
     ProviderError,
@@ -152,6 +155,32 @@ async def test_provider_stream_urllib_yields_deltas_and_records_usage() -> None:
     assert chunks == ["He", "llo"]
     assert sink[-1].input_tokens == 3
     assert sink[-1].output_tokens == 2
+    await provider.aclose()
+
+
+async def test_provider_stream_preserves_cached_and_reasoning_usage_frames() -> None:
+    provider = _urllib_provider()
+    lines = [
+        b'data: {"choices":[{"delta":{"content":"ok"}}]}\n',
+        (
+            b'data: {"choices":[],"usage":{"prompt_tokens":1000,'
+            b'"completion_tokens":200,'
+            b'"prompt_tokens_details":{"cached_tokens":750},'
+            b'"completion_tokens_details":{"reasoning_tokens":80}}}\n'
+        ),
+        b"data: [DONE]\n",
+    ]
+    sink: list[LLMResponse] = []
+    with unittest.mock.patch(
+        "urllib.request.urlopen", return_value=_FakeHTTPResponse(lines)
+    ):
+        chunks = await _drain(provider.stream([user_message("hi")], usage_sink=sink))
+    assert chunks == ["ok"]
+    assert sink[-1].input_tokens == 1000
+    assert sink[-1].output_tokens == 200
+    assert sink[-1].cached_input_tokens == 750
+    assert sink[-1].cache_write_tokens == 0
+    assert sink[-1].reasoning_tokens == 80
     await provider.aclose()
 
 
@@ -1218,3 +1247,55 @@ async def test_stream_react_loop_trimming_summarizer_and_checkpoint() -> None:
     assert result.metadata["messages_trimmed"] >= 1
     assert result.metadata["summarized"] >= 1
     assert result.cost.input_tokens >= 3
+
+
+# ---------------------------------------------------------------------------
+# Leaving a stream early
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("view", ["text_stream", "event_stream"])
+async def test_closing_a_stream_early_closes_its_source(
+    view: str,
+) -> None:
+    closed: list[bool] = []
+
+    async def _source() -> AsyncIterator[str]:
+        try:
+            yield "a"
+            yield "b"
+        finally:
+            closed.append(True)
+
+    direct = getattr(StreamingPatternResult(text_stream=_source()), view)
+    await anext(direct)
+    await direct.aclose()
+    assert closed == [True]
+
+    kit = Kit(MockProvider(["ab"]))
+    stream = getattr(await kit.stream_react_loop("hi"), view)
+    await anext(stream)
+    await stream.aclose()
+    assert await anext(stream, "ended") == "ended"
+    assert kit.usage.llm_calls == 1
+
+
+async def test_leaving_a_fallback_stream_early_raises_nothing_in_the_background() -> (
+    None
+):
+    errors: list[dict[str, Any]] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, context: errors.append(context)
+    )
+
+    async def _read_one() -> None:
+        provider = FallbackProvider([MockProvider(["hello"]), MockProvider(["x"])])
+        async for _ in provider.stream([user_message("hi")]):
+            break
+
+    await _read_one()
+    gc.collect()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    gc.collect()
+    assert errors == []

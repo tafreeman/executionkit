@@ -112,6 +112,27 @@ asyncio.run(main())
 | `redact_trace_args` | `True` | Replace tool argument values in start events with `"[redacted]"`. |
 | `on_checkpoint` | `None` | Sync or async callback after each tool-using round. |
 | `summarizer` | `None` | Optional async summary callback for history removed from the active window. Without it, trimmed messages are dropped. |
+| `schema`, `schema_name`, `strict`, `response_format`, `validator` | Same as [`structured()`](structured.md#parameters) | Check the final answer and return it as a typed value. See [Typed final answers](#typed-final-answers). |
+| `max_output_retries` | `3` | Repair requests sent when the final answer fails its check. `0` raises on the first failure. |
+
+## Typed final answers
+
+Pass `schema=` when your code needs a value it can use rather than text:
+
+```python
+result = await react_loop(provider, prompt, tools, schema=Answer)
+result.value  # an Answer instance
+```
+
+If the final answer isn't valid JSON, or fails the schema or the `validator`, the loop
+sends the error back to the model and asks again. Each repair counts as a round against
+`max_rounds`, and its tokens count against `max_cost`.
+
+Some endpoints refuse `response_format` in a request that also has `tools`. For those,
+pass `response_format=False` and describe the format in your prompt, because the model
+no longer receives the schema.
+
+`Kit.react()` and `Kit.turn()` take the same arguments.
 
 ## Tool definition
 
@@ -232,6 +253,10 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 | `summarized` | `int` | Rounds where a caller-supplied summary was inserted into the active window. |
 | `messages` | `tuple[dict, ...]` | Full stored transcript after the run. |
 | `termination_reason` | `TerminationReason` | `NATURAL` on a returned answer; `MAX_ITERATIONS` on the raised limit error. |
+| `output_repair_attempts` | `int` | Repair requests sent for the final answer. |
+| `schema_name` | `str \| None` | Name of the schema, or `None` without one. |
+| `response_format_sent` | `bool` | Whether requests carried a `response_format`. |
+| `validated` | `bool` | `True` when a schema or validator accepted the final answer. |
 
 ## Cost characteristics
 
@@ -252,6 +277,7 @@ The gate receives an `ApprovalRequest` whose `subject` is the tool name and whos
 | `TypeError` | Provider does not satisfy `ToolCallingProvider` (missing `supports_tools=True`). |
 | `ValueError` | Invalid limits, both/neither of `prompt` and `messages`, or duplicate tool names. |
 | `MaxIterationsError` | `max_rounds` exhausted without a final answer. Includes `cost` and `metadata`. |
+| `PatternError` | The final answer still failed its check after `max_output_retries` repairs. Includes `cost` and `metadata`. |
 | `BudgetExhaustedError` | `max_cost` exceeded mid-loop. |
 
 ## Security notes

@@ -255,6 +255,133 @@ def test_usage_rejects_absurd_token_counts() -> None:
         _ = r.input_tokens
 
 
+class TestLLMResponseCacheAndReasoningUsage:
+    def test_defaults_are_zero_when_absent(self) -> None:
+        r = LLMResponse(
+            content="hi",
+            usage=MappingProxyType({"prompt_tokens": 100, "completion_tokens": 20}),
+        )
+        assert r.cached_input_tokens == 0
+        assert r.cache_write_tokens == 0
+        assert r.reasoning_tokens == 0
+
+    def test_openai_chat_completions_details(self) -> None:
+        r = LLMResponse(
+            content="hi",
+            usage=MappingProxyType(
+                {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 250,
+                    "prompt_tokens_details": {"cached_tokens": 800},
+                    "completion_tokens_details": {"reasoning_tokens": 120},
+                }
+            ),
+        )
+        assert r.input_tokens == 1000
+        assert r.output_tokens == 250
+        assert r.cached_input_tokens == 800
+        assert r.cache_write_tokens == 0
+        assert r.reasoning_tokens == 120
+        assert r.total_tokens == 1250
+
+    def test_openai_responses_api_details(self) -> None:
+        r = LLMResponse(
+            content="hi",
+            usage=MappingProxyType(
+                {
+                    "input_tokens": 600,
+                    "output_tokens": 150,
+                    "input_tokens_details": {"cached_tokens": 400},
+                    "output_tokens_details": {"reasoning_tokens": 50},
+                }
+            ),
+        )
+        assert r.input_tokens == 600
+        assert r.output_tokens == 150
+        assert r.cached_input_tokens == 400
+        assert r.cache_write_tokens == 0
+        assert r.reasoning_tokens == 50
+
+    def test_anthropic_cache_tokens_and_input_normalization(self) -> None:
+        r = LLMResponse(
+            content="hi",
+            usage=MappingProxyType(
+                {
+                    "input_tokens": 200,
+                    "cache_read_input_tokens": 800,
+                    "cache_creation_input_tokens": 100,
+                    "output_tokens": 50,
+                }
+            ),
+        )
+        assert r.input_tokens == 1100
+        assert r.output_tokens == 50
+        assert r.cached_input_tokens == 800
+        assert r.cache_write_tokens == 100
+        assert r.reasoning_tokens == 0
+        assert r.total_tokens == 1150
+
+    def test_anthropic_cache_only_without_input_tokens_key(self) -> None:
+        r = LLMResponse(
+            content="hi",
+            usage=MappingProxyType(
+                {
+                    "cache_read_input_tokens": 500,
+                    "cache_creation_input_tokens": 50,
+                    "output_tokens": 25,
+                }
+            ),
+        )
+        assert r.input_tokens == 550
+        assert r.cached_input_tokens == 500
+        assert r.cache_write_tokens == 50
+
+    def test_non_mapping_and_none_detail_values_are_ignored(self) -> None:
+        r = LLMResponse(
+            content="hi",
+            usage=MappingProxyType(
+                {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 20,
+                    "prompt_tokens_details": None,
+                    "input_tokens_details": "unexpected",
+                    "completion_tokens_details": [1, 2, 3],
+                    "output_tokens_details": {"reasoning_tokens": None},
+                    "cache_read_input_tokens": None,
+                    "cache_creation_input_tokens": None,
+                }
+            ),
+        )
+        assert r.input_tokens == 100
+        assert r.cached_input_tokens == 0
+        assert r.cache_write_tokens == 0
+        assert r.reasoning_tokens == 0
+
+    def test_invalid_cached_and_reasoning_counts_raise_provider_error(self) -> None:
+        bad_cached = LLMResponse(
+            content="",
+            usage=MappingProxyType({"prompt_tokens_details": {"cached_tokens": -1}}),
+        )
+        with pytest.raises(ProviderError, match="negative"):
+            _ = bad_cached.cached_input_tokens
+
+        bad_write = LLMResponse(
+            content="",
+            usage=MappingProxyType({"cache_creation_input_tokens": True}),
+        )
+        with pytest.raises(ProviderError, match="integer"):
+            _ = bad_write.cache_write_tokens
+
+        bad_reasoning = LLMResponse(
+            content="",
+            usage=MappingProxyType(
+                {"completion_tokens_details": {"reasoning_tokens": "lots"}}
+            ),
+        )
+        with pytest.raises(ProviderError, match="integer"):
+            _ = bad_reasoning.reasoning_tokens
+
+
 # ---------------------------------------------------------------------------
 # Provider constructor
 # ---------------------------------------------------------------------------

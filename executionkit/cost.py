@@ -39,6 +39,8 @@ def estimate_cost(
     *,
     input_rate: float,
     output_rate: float,
+    cached_input_rate: float | None = None,
+    cache_write_rate: float | None = None,
 ) -> float:
     """Estimate the dollar cost of a :class:`~executionkit.types.TokenUsage` snapshot.
 
@@ -51,6 +53,10 @@ def estimate_cost(
             Assumed non-negative and finite; no validation is performed.
         output_rate: Cost per *output* token (e.g. ``15e-6`` for $15 per million).
             Assumed non-negative and finite; no validation is performed.
+        cached_input_rate: Optional cost per *cached input* (cache-read) token.
+            Defaults to ``input_rate`` when omitted.
+        cache_write_rate: Optional cost per *cache-write* (cache-creation) token.
+            Defaults to ``input_rate`` when omitted.
 
     Returns:
         Estimated cost in the same currency unit as the supplied rates.
@@ -62,7 +68,19 @@ def estimate_cost(
         cost = estimate_cost(tracker.to_usage(), input_rate=3e-6, output_rate=15e-6)
         print(f"Estimated cost: ${cost:.4f}")
     """
-    return usage.input_tokens * input_rate + usage.output_tokens * output_rate
+    effective_cached_rate = (
+        input_rate if cached_input_rate is None else cached_input_rate
+    )
+    effective_write_rate = input_rate if cache_write_rate is None else cache_write_rate
+    uncached_input = max(
+        usage.input_tokens - usage.cached_input_tokens - usage.cache_write_tokens, 0
+    )
+    return (
+        uncached_input * input_rate
+        + usage.cached_input_tokens * effective_cached_rate
+        + usage.cache_write_tokens * effective_write_rate
+        + usage.output_tokens * output_rate
+    )
 
 
 class CostTracker:
@@ -72,11 +90,17 @@ class CostTracker:
         self._input: int = 0
         self._output: int = 0
         self._calls: int = 0
+        self._cached_input: int = 0
+        self._cache_write: int = 0
+        self._reasoning: int = 0
 
     def record(self, response: LLMResponse) -> None:
         """Record usage from a single LLM response."""
         self._input += response.input_tokens
         self._output += response.output_tokens
+        self._cached_input += response.cached_input_tokens
+        self._cache_write += response.cache_write_tokens
+        self._reasoning += response.reasoning_tokens
         self._calls += 1
 
     def reserve_call(self) -> None:
@@ -107,6 +131,9 @@ class CostTracker:
         """
         self._input += response.input_tokens
         self._output += response.output_tokens
+        self._cached_input += response.cached_input_tokens
+        self._cache_write += response.cache_write_tokens
+        self._reasoning += response.reasoning_tokens
 
     @property
     def call_count(self) -> int:
@@ -121,6 +148,9 @@ class CostTracker:
         self._input += usage.input_tokens
         self._output += usage.output_tokens
         self._calls += usage.llm_calls
+        self._cached_input += usage.cached_input_tokens
+        self._cache_write += usage.cache_write_tokens
+        self._reasoning += usage.reasoning_tokens
 
     @property
     def total_tokens(self) -> int:
@@ -133,6 +163,9 @@ class CostTracker:
             input_tokens=self._input,
             output_tokens=self._output,
             llm_calls=self._calls,
+            cached_input_tokens=self._cached_input,
+            cache_write_tokens=self._cache_write,
+            reasoning_tokens=self._reasoning,
         )
 
     def snapshot(self) -> TokenUsage:

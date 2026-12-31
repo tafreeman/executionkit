@@ -664,3 +664,116 @@ async def test_kit_rate_limiter_not_acquired_for_non_streaming_provider() -> Non
         await kit.stream_consensus("p")
 
     assert bucket.acquire_calls == 0
+
+
+# ---------------------------------------------------------------------------
+# Typed schema output on Kit.react(), Kit.turn(), and Kit.structured()
+# ---------------------------------------------------------------------------
+
+
+async def test_kit_react_with_schema_hydrates_and_tracks_usage() -> None:
+    from dataclasses import dataclass
+
+    @dataclass
+    class _Answer:
+        value: int
+
+    provider = MockProvider(
+        responses=[
+            _make_response("not json", input_tokens=10, output_tokens=4),
+            _make_response('{"value": 42}', input_tokens=15, output_tokens=6),
+        ]
+    )
+    kit = Kit(provider)
+    result = await kit.react("Compute", [], schema=_Answer, max_output_retries=2)
+
+    assert result.value == _Answer(value=42)
+    assert result.metadata["output_repair_attempts"] == 1
+    assert result.metadata["validated"] is True
+    assert kit.usage == TokenUsage(input_tokens=25, output_tokens=10, llm_calls=2)
+
+
+async def test_kit_turn_with_schema_preserves_history_across_turns() -> None:
+    from dataclasses import dataclass
+
+    @dataclass
+    class _Item:
+        name: str
+
+    provider = MockProvider(
+        responses=[
+            _make_response('{"name": "alpha"}', input_tokens=10, output_tokens=5),
+            _make_response("Follow-up acknowledged", input_tokens=20, output_tokens=8),
+        ]
+    )
+    kit = Kit(provider)
+
+    turn1 = await kit.turn("Extract item", schema=_Item)
+    assert turn1.value == _Item(name="alpha")
+    assert len(kit.messages) == 2
+    assert kit.messages[0] == {"role": "user", "content": "Extract item"}
+    assert kit.messages[1] == {"role": "assistant", "content": '{"name": "alpha"}'}
+
+    turn2 = await kit.turn("Confirm")
+    assert turn2.value == "Follow-up acknowledged"
+    assert len(kit.messages) == 4
+    assert kit.usage == TokenUsage(input_tokens=30, output_tokens=13, llm_calls=2)
+
+
+async def test_kit_turn_with_schema_rolls_back_messages_on_pattern_error() -> None:
+    from dataclasses import dataclass
+
+    from executionkit.errors import PatternError
+
+    @dataclass
+    class _Item:
+        name: str
+
+    provider = MockProvider(
+        responses=[
+            _make_response("not json", input_tokens=10, output_tokens=5),
+            _make_response("still not json", input_tokens=12, output_tokens=6),
+        ]
+    )
+    seed = [{"role": "system", "content": "Be concise."}]
+    kit = Kit(provider, messages=seed)
+
+    with pytest.raises(PatternError):
+        await kit.turn("Extract item", schema=_Item, max_output_retries=1)
+
+    # Messages are unchanged on failure, while partial cost is still recorded.
+    assert kit.messages == seed
+    assert kit.usage == TokenUsage(input_tokens=22, output_tokens=11, llm_calls=2)
+
+
+async def test_kit_structured_delegates_and_tracks_usage() -> None:
+    from dataclasses import dataclass
+
+    @dataclass
+    class _Summary:
+        title: str
+
+    provider = MockProvider(
+        responses=[
+            _make_response('{"title": "Report"}', input_tokens=14, output_tokens=7)
+        ]
+    )
+    kit = Kit(provider)
+    result = await kit.structured("Summarize", schema=_Summary)
+
+    assert result.value == _Summary(title="Report")
+    assert result.metadata["validated"] is True
+    assert kit.usage == TokenUsage(input_tokens=14, output_tokens=7, llm_calls=1)
+
+
+async def test_kit_structured_records_cost_on_failure() -> None:
+    from executionkit.errors import PatternError
+
+    provider = MockProvider(
+        responses=[_make_response("not json", input_tokens=8, output_tokens=3)]
+    )
+    kit = Kit(provider)
+    with pytest.raises(PatternError):
+        await kit.structured("Return JSON", max_retries=0)
+
+    assert kit.usage == TokenUsage(input_tokens=8, output_tokens=3, llm_calls=1)

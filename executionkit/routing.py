@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol
@@ -183,7 +184,10 @@ class FallbackProvider:
                     raise
                 continue
             finally:
-                _STREAM_COMMITTED.reset(token)
+                # A caller that stops reading early has this generator closed from
+                # another context, where the token can't be reset.
+                with suppress(ValueError):
+                    _STREAM_COMMITTED.reset(token)
                 if yielded or committed[0]:
                     _mark_stream_committed()
             if usage_sink is not None and attempt_sink:

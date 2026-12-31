@@ -33,12 +33,18 @@ class TokenUsage:
     input_tokens: int = 0
     output_tokens: int = 0
     llm_calls: int = 0
+    cached_input_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
 
     def __add__(self, other: TokenUsage) -> TokenUsage:
         return TokenUsage(
             input_tokens=self.input_tokens + other.input_tokens,
             output_tokens=self.output_tokens + other.output_tokens,
             llm_calls=self.llm_calls + other.llm_calls,
+            cached_input_tokens=self.cached_input_tokens + other.cached_input_tokens,
+            cache_write_tokens=self.cache_write_tokens + other.cache_write_tokens,
+            reasoning_tokens=self.reasoning_tokens + other.reasoning_tokens,
         )
 
     def __sub__(self, other: TokenUsage) -> TokenUsage:
@@ -53,6 +59,9 @@ class TokenUsage:
             input_tokens=self.input_tokens - other.input_tokens,
             output_tokens=self.output_tokens - other.output_tokens,
             llm_calls=self.llm_calls - other.llm_calls,
+            cached_input_tokens=self.cached_input_tokens - other.cached_input_tokens,
+            cache_write_tokens=self.cache_write_tokens - other.cache_write_tokens,
+            reasoning_tokens=self.reasoning_tokens - other.reasoning_tokens,
         )
 
 
@@ -133,6 +142,13 @@ StreamEvent: TypeAlias = (
 _UNSET_STREAM: Any = object()
 
 
+async def _close_stream(stream: AsyncIterator[Any]) -> None:
+    """Close *stream* now, if it can be closed, instead of at garbage collection."""
+    aclose = getattr(stream, "aclose", None)
+    if aclose is not None:
+        await aclose()
+
+
 class _SingleConsumerStream(AsyncIterator[T]):
     """Async iterator enforcing single-consumer ownership across stream views."""
 
@@ -172,7 +188,15 @@ class _SingleConsumerStream(AsyncIterator[T]):
         self._acquire()
         return self
 
+    async def aclose(self) -> None:
+        """Stop the stream early. Usage recorded so far is kept."""
+        self._exhausted = True
+        if self._iterator is not None:
+            await _close_stream(self._iterator)
+
     async def __anext__(self) -> T:
+        if self._exhausted:
+            raise StopAsyncIteration
         iterator = self._acquire()
         try:
             return await iterator.__anext__()
@@ -211,9 +235,6 @@ class StreamingPatternResult:
     text_stream: AsyncIterator[str] = field(
         default=cast("AsyncIterator[str]", _UNSET_STREAM)
     )
-    event_stream: AsyncIterator[StreamEvent] = field(
-        default=cast("AsyncIterator[StreamEvent]", _UNSET_STREAM)
-    )
     metadata: MappingProxyType[str, Any] = field(
         default_factory=lambda: MappingProxyType({})
     )
@@ -221,6 +242,9 @@ class StreamingPatternResult:
     # result reflect usage recorded *after* construction, once the stream is
     # drained. Defaults to an empty snapshot for directly-constructed results.
     _usage_source: Callable[[], TokenUsage] = _empty_usage
+    event_stream: AsyncIterator[StreamEvent] = field(
+        default=cast("AsyncIterator[StreamEvent]", _UNSET_STREAM)
+    )
     _claimed: list[str] = field(
         default_factory=list, init=False, repr=False, compare=False, hash=False
     )
@@ -244,9 +268,12 @@ class StreamingPatternResult:
             raw_events = self.event_stream
 
             async def _project_text() -> AsyncIterator[str]:
-                async for event in raw_events:
-                    if isinstance(event, TextDeltaEvent):
-                        yield event.delta
+                try:
+                    async for event in raw_events:
+                        if isinstance(event, TextDeltaEvent):
+                            yield event.delta
+                finally:
+                    await _close_stream(raw_events)
 
             object.__setattr__(
                 self,
@@ -262,8 +289,11 @@ class StreamingPatternResult:
             raw_text = self.text_stream
 
             async def _project_events() -> AsyncIterator[StreamEvent]:
-                async for chunk in raw_text:
-                    yield TextDeltaEvent(delta=chunk, round=1)
+                try:
+                    async for chunk in raw_text:
+                        yield TextDeltaEvent(delta=chunk, round=1)
+                finally:
+                    await _close_stream(raw_text)
                 yield RoundCompleteEvent(
                     round=1,
                     finish_reason="stop",

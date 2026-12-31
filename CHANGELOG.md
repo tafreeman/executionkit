@@ -13,6 +13,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - OpenTelemetry spans for model calls carry the standard `gen_ai.*` attributes,
   as defined in the GenAI conventions v0.1.0. A failed call also sets
   `error.type`.
+- `TokenUsage`, `CostTracker`, trace events and `TraceCollector.summary()` count
+  cached input, cache-write and reasoning tokens. `estimate_cost()` takes
+  `cached_input_rate` and `cache_write_rate`, and both default to `input_rate`.
+- `react_loop()`, `Kit.react()` and `Kit.turn()` take `schema` and `validator`. They
+  check the final answer, ask the model to repair one that fails, and return a typed
+  value. `Kit.structured()` runs `structured()` and adds its usage to the kit's total.
+- `stream_react_loop()` streams a tool loop. `StreamingPatternResult.event_stream`
+  yields text, tool calls, tool results and round ends.
+
+### Changed
+
+- When a provider reports Anthropic's cache fields, `LLMResponse.input_tokens`
+  now includes cache reads and writes. Input budgets count those tokens too, so a
+  call with a large cached prompt uses up its budget sooner.
+- `Kit.stream_react_loop()` now sends its `tools` to the model and runs them. It used
+  to ignore them and stream one call.
+- A `StreamingPatternResult` stream can be read once. Starting a second loop over it
+  raises `RuntimeError`, where it used to yield nothing.
 
 ### Security
 

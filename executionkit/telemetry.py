@@ -31,7 +31,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from executionkit.cost import estimate_cost
 from executionkit.observability import TRACE_SCHEMA_VERSION, TraceEvent
+from executionkit.types import TokenUsage
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -70,6 +72,9 @@ class CallRecord:
     streaming: bool
     finish_reason: str | None
     tool_call_names: tuple[str, ...]
+    cached_input_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    reasoning_tokens: int | None = None
 
     @property
     def ok(self) -> bool:
@@ -89,6 +94,9 @@ class CallRecord:
             "usage_reported": self.usage_reported,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
+            "cached_input_tokens": self.cached_input_tokens,
+            "cache_write_tokens": self.cache_write_tokens,
+            "reasoning_tokens": self.reasoning_tokens,
             "retry_count": self.retry_count,
             "error_type": self.error_type,
             "budget_exhausted": self.budget_exhausted,
@@ -141,13 +149,33 @@ def _summarize_usage(records: Sequence[CallRecord]) -> dict[str, int | None]:
     """Total the reported tokens; a count nobody reported stays ``None``."""
     input_values = [r.input_tokens for r in records if r.input_tokens is not None]
     output_values = [r.output_tokens for r in records if r.output_tokens is not None]
+    cached_input_values = [
+        r.cached_input_tokens for r in records if r.cached_input_tokens is not None
+    ]
+    cache_write_values = [
+        r.cache_write_tokens for r in records if r.cache_write_tokens is not None
+    ]
+    reasoning_values = [
+        r.reasoning_tokens for r in records if r.reasoning_tokens is not None
+    ]
     return {
         "input_tokens": sum(input_values) if input_values else None,
         "output_tokens": sum(output_values) if output_values else None,
+        "cached_input_tokens": (
+            sum(cached_input_values) if cached_input_values else None
+        ),
+        "cache_write_tokens": sum(cache_write_values) if cache_write_values else None,
+        "reasoning_tokens": sum(reasoning_values) if reasoning_values else None,
         "calls_with_input_tokens": len(input_values),
         "calls_missing_input_tokens": len(records) - len(input_values),
         "calls_with_output_tokens": len(output_values),
         "calls_missing_output_tokens": len(records) - len(output_values),
+        "calls_with_cached_input_tokens": len(cached_input_values),
+        "calls_missing_cached_input_tokens": len(records) - len(cached_input_values),
+        "calls_with_cache_write_tokens": len(cache_write_values),
+        "calls_missing_cache_write_tokens": len(records) - len(cache_write_values),
+        "calls_with_reasoning_tokens": len(reasoning_values),
+        "calls_missing_reasoning_tokens": len(records) - len(reasoning_values),
     }
 
 
@@ -176,26 +204,50 @@ def _summarize_models(records: Sequence[CallRecord]) -> dict[str, Any]:
 
 
 def _summarize_cost(
-    records: Sequence[CallRecord], input_rate: float, output_rate: float
+    records: Sequence[CallRecord],
+    input_rate: float,
+    output_rate: float,
+    *,
+    cached_input_rate: float | None = None,
+    cache_write_rate: float | None = None,
 ) -> dict[str, Any]:
     """Price only calls that reported both counts; ``None`` if none did."""
+    effective_cached_rate = (
+        input_rate if cached_input_rate is None else cached_input_rate
+    )
+    effective_write_rate = input_rate if cache_write_rate is None else cache_write_rate
     covered = [
         r for r in records if r.input_tokens is not None and r.output_tokens is not None
     ]
-    covered_input = sum(r.input_tokens for r in covered if r.input_tokens is not None)
-    covered_output = sum(
-        r.output_tokens for r in covered if r.output_tokens is not None
+    cost_usd = (
+        sum(
+            estimate_cost(
+                TokenUsage(
+                    input_tokens=r.input_tokens,
+                    output_tokens=r.output_tokens,
+                    cached_input_tokens=r.cached_input_tokens or 0,
+                    cache_write_tokens=r.cache_write_tokens or 0,
+                    reasoning_tokens=r.reasoning_tokens or 0,
+                ),
+                input_rate=input_rate,
+                output_rate=output_rate,
+                cached_input_rate=effective_cached_rate,
+                cache_write_rate=effective_write_rate,
+            )
+            for r in covered
+            if r.input_tokens is not None and r.output_tokens is not None
+        )
+        if covered
+        else None
     )
     return {
         "input_rate": input_rate,
         "output_rate": output_rate,
+        "cached_input_rate": effective_cached_rate,
+        "cache_write_rate": effective_write_rate,
         "covered_calls": len(covered),
         "uncovered_calls": len(records) - len(covered),
-        "cost_usd": (
-            covered_input * input_rate + covered_output * output_rate
-            if covered
-            else None
-        ),
+        "cost_usd": cost_usd,
     }
 
 
@@ -301,6 +353,9 @@ class TraceCollector:
                 usage_reported=bool(payload.get("usage_reported", False)),
                 input_tokens=_optional_int(payload.get("input_tokens")),
                 output_tokens=_optional_int(payload.get("output_tokens")),
+                cached_input_tokens=_optional_int(payload.get("cached_input_tokens")),
+                cache_write_tokens=_optional_int(payload.get("cache_write_tokens")),
+                reasoning_tokens=_optional_int(payload.get("reasoning_tokens")),
                 retry_count=(
                     payload_retry_count
                     if payload_retry_count is not None
@@ -325,6 +380,8 @@ class TraceCollector:
         *,
         input_rate: float | None = None,
         output_rate: float | None = None,
+        cached_input_rate: float | None = None,
+        cache_write_rate: float | None = None,
     ) -> dict[str, Any]:
         """Return a portable, JSON-safe aggregate of the collected calls.
 
@@ -337,17 +394,31 @@ class TraceCollector:
         Args:
             input_rate: Optional cost per input token (e.g. ``3e-6``).
             output_rate: Optional cost per output token.
+            cached_input_rate: Optional cost per cached input token (defaults
+                to ``input_rate`` when ``input_rate`` and ``output_rate`` are
+                supplied).
+            cache_write_rate: Optional cost per cache-write input token
+                (defaults to ``input_rate`` when ``input_rate`` and
+                ``output_rate`` are supplied).
 
         Returns:
             A dict tagged with ``executionkit.telemetry.v1`` whose values are
             JSON-safe (tuples rendered as lists, missing data as ``None``).
 
         Raises:
-            ValueError: If exactly one rate is supplied.
+            ValueError: If exactly one of ``input_rate``/``output_rate`` is
+                supplied, or if cache rates are supplied without base rates.
         """
         if (input_rate is None) != (output_rate is None):
             raise ValueError(
                 "input_rate and output_rate must be supplied together or not at all"
+            )
+        if input_rate is None and (
+            cached_input_rate is not None or cache_write_rate is not None
+        ):
+            raise ValueError(
+                "cached_input_rate and cache_write_rate require "
+                "input_rate and output_rate"
             )
         records = self._records
         result: dict[str, Any] = {
@@ -360,5 +431,11 @@ class TraceCollector:
             "unversioned_events_ignored": self._unversioned_events,
         }
         if input_rate is not None and output_rate is not None:
-            result["cost"] = _summarize_cost(records, input_rate, output_rate)
+            result["cost"] = _summarize_cost(
+                records,
+                input_rate,
+                output_rate,
+                cached_input_rate=cached_input_rate,
+                cache_write_rate=cache_write_rate,
+            )
         return result

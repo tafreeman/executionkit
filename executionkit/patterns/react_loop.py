@@ -6,18 +6,20 @@ import logging
 from collections.abc import Callable
 from itertools import chain
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
+from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.messages import (
     assistant_message,
     assistant_tool_calls_message,
     system_message,
     user_message,
 )
-from executionkit.errors import MaxIterationsError
+from executionkit.errors import MaxIterationsError, PatternError
 from executionkit.patterns._checkpoint import build_react_checkpoint_state
+from executionkit.patterns._schema import normalize_validation_error, resolve_schema
 from executionkit.patterns._tool_dispatch import (
     _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
     _build_tool_lookup,
@@ -61,6 +63,7 @@ from executionkit.types import (
     Tool,
     ToolCallEvent,
     ToolResultEvent,
+    _close_stream,
 )
 
 if TYPE_CHECKING:
@@ -69,9 +72,12 @@ if TYPE_CHECKING:
     from executionkit.approval import ApprovalGate
     from executionkit.engine.retry import RetryConfig
     from executionkit.observability import TraceCallback
+    from executionkit.patterns._schema import StructuredValidator, StructuredValue
     from executionkit.types import CheckpointCallback
 
 __all__ = ["react_loop", "stream_react_loop"]
+
+_T = TypeVar("_T")
 
 # ---------------------------------------------------------------------------
 # Module-level defaults — named constants; no magic numbers.
@@ -79,6 +85,7 @@ __all__ = ["react_loop", "stream_react_loop"]
 
 _DEFAULT_MAX_ROUNDS: int = 8
 _DEFAULT_TEMPERATURE: float = 0.3
+_DEFAULT_MAX_OUTPUT_RETRIES: int = 3
 
 # Prefix prepended to the summarizer output when injected as a system message.
 _SUMMARY_PREFIX: str = "Summary of earlier conversation: "
@@ -244,6 +251,7 @@ def _validate_react_loop_bounds(
     max_tokens: int | None,
     max_history_messages: int | None,
     max_tool_calls_per_round: int,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
 ) -> None:
     """Raise ValueError for invalid numeric react_loop bounds."""
     if max_rounds < 1:
@@ -264,6 +272,17 @@ def _validate_react_loop_bounds(
         raise ValueError(
             f"max_history_messages must be >= 1, got {max_history_messages}"
         )
+    if max_output_retries < 0:
+        raise ValueError(f"max_output_retries must be >= 0, got {max_output_retries}")
+
+
+def _output_repair_message(error: str) -> str:
+    """Build a concise user-role repair instruction carrying the exact error."""
+    return (
+        "Your previous response did not match the required output format.\n"
+        f"Error: {error}\n\n"
+        "Return a corrected valid JSON response matching the required schema."
+    )
 
 
 def _validate_react_loop_args(
@@ -274,6 +293,7 @@ def _validate_react_loop_args(
     max_tokens: int | None,
     max_history_messages: int | None,
     max_tool_calls_per_round: int,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
 ) -> None:
     """Raise ValueError / TypeError for invalid react_loop arguments."""
     if not _provider_supports_tools(provider):
@@ -288,6 +308,7 @@ def _validate_react_loop_args(
         max_tokens,
         max_history_messages,
         max_tool_calls_per_round,
+        max_output_retries,
     )
 
 
@@ -369,6 +390,7 @@ async def _execute_tool_calls_round(
     )
 
 
+@overload
 async def react_loop(
     provider: ToolCallingProvider,
     prompt: str | None = None,
@@ -389,7 +411,132 @@ async def react_loop(
     redact_trace_args: bool = True,
     on_checkpoint: CheckpointCallback | None = None,
     summarizer: HistorySummarizer | None = None,
-) -> PatternResult[str]:
+    schema: type[_T],
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[_T], str | None | bool] | None = None,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+) -> PatternResult[_T]: ...
+
+
+@overload
+async def react_loop(
+    provider: ToolCallingProvider,
+    prompt: str | None = None,
+    tools: Sequence[Tool] = (),
+    *,
+    messages: Sequence[dict[str, Any]] | None = None,
+    max_rounds: int = _DEFAULT_MAX_ROUNDS,
+    max_observation_chars: int = _DEFAULT_MAX_OBSERVATION_CHARS,
+    tool_timeout: float | None = None,
+    max_tool_calls_per_round: int = _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    max_history_messages: int | None = None,
+    trace: TraceCallback | None = None,
+    approval_gate: ApprovalGate | None = None,
+    redact_trace_args: bool = True,
+    on_checkpoint: CheckpointCallback | None = None,
+    summarizer: HistorySummarizer | None = None,
+    schema: Mapping[str, Any],
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: StructuredValidator | None = None,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+) -> PatternResult[StructuredValue]: ...
+
+
+@overload
+async def react_loop(
+    provider: ToolCallingProvider,
+    prompt: str | None = None,
+    tools: Sequence[Tool] = (),
+    *,
+    messages: Sequence[dict[str, Any]] | None = None,
+    max_rounds: int = _DEFAULT_MAX_ROUNDS,
+    max_observation_chars: int = _DEFAULT_MAX_OBSERVATION_CHARS,
+    tool_timeout: float | None = None,
+    max_tool_calls_per_round: int = _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    max_history_messages: int | None = None,
+    trace: TraceCallback | None = None,
+    approval_gate: ApprovalGate | None = None,
+    redact_trace_args: bool = True,
+    on_checkpoint: CheckpointCallback | None = None,
+    summarizer: HistorySummarizer | None = None,
+    schema: None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: StructuredValidator,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+) -> PatternResult[StructuredValue]: ...
+
+
+@overload
+async def react_loop(
+    provider: ToolCallingProvider,
+    prompt: str | None = None,
+    tools: Sequence[Tool] = (),
+    *,
+    messages: Sequence[dict[str, Any]] | None = None,
+    max_rounds: int = _DEFAULT_MAX_ROUNDS,
+    max_observation_chars: int = _DEFAULT_MAX_OBSERVATION_CHARS,
+    tool_timeout: float | None = None,
+    max_tool_calls_per_round: int = _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    max_history_messages: int | None = None,
+    trace: TraceCallback | None = None,
+    approval_gate: ApprovalGate | None = None,
+    redact_trace_args: bool = True,
+    on_checkpoint: CheckpointCallback | None = None,
+    summarizer: HistorySummarizer | None = None,
+    schema: None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: None = None,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+) -> PatternResult[str]: ...
+
+
+async def react_loop(
+    provider: ToolCallingProvider,
+    prompt: str | None = None,
+    tools: Sequence[Tool] = (),
+    *,
+    messages: Sequence[dict[str, Any]] | None = None,
+    max_rounds: int = _DEFAULT_MAX_ROUNDS,
+    max_observation_chars: int = _DEFAULT_MAX_OBSERVATION_CHARS,
+    tool_timeout: float | None = None,
+    max_tool_calls_per_round: int = _DEFAULT_MAX_TOOL_CALLS_PER_ROUND,
+    temperature: float | None = _DEFAULT_TEMPERATURE,
+    max_tokens: int | None = DEFAULT_MAX_TOKENS,
+    max_cost: TokenUsage | None = None,
+    retry: RetryConfig | None = None,
+    max_history_messages: int | None = None,
+    trace: TraceCallback | None = None,
+    approval_gate: ApprovalGate | None = None,
+    redact_trace_args: bool = True,
+    on_checkpoint: CheckpointCallback | None = None,
+    summarizer: HistorySummarizer | None = None,
+    schema: type[Any] | Mapping[str, Any] | None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[Any], str | None | bool] | None = None,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+) -> PatternResult[Any]:
     """Execute a think-act-observe tool-calling loop.
 
     The LLM is called repeatedly with the conversation history and
@@ -459,11 +606,32 @@ async def react_loop(
             following round. Summaries are memoized by the dropped-window
             boundary, so a window that is unchanged across rounds is summarized
             at most once rather than re-summarized each round.
+        schema: Optional output schema (a stdlib ``dataclass``, ``TypedDict``,
+            duck-typed Pydantic v2 model class, or raw JSON Schema mapping).
+            When supplied, ``react_loop()`` sends an OpenAI-compatible
+            ``response_format`` payload alongside ``tools`` (unless disabled
+            with ``response_format=False``), extracts JSON from the final
+            non-tool response, validates and hydrates it, and runs in-loop
+            repair on failures up to ``max_output_retries``.
+        schema_name: Optional override for the ``json_schema.name`` sent in
+            ``response_format``.
+        strict: Whether to request OpenAI strict JSON Schema mode (default
+            ``True``).
+        response_format: Optional explicit ``response_format`` mapping override,
+            or ``False`` to omit ``response_format`` from provider payloads
+            (useful for endpoints that reject ``response_format`` alongside
+            ``tools``) while still validating and hydrating the final response.
+        validator: Optional post-parse validator returning ``None``, ``True``,
+            or ``""`` on success, or ``False`` / an error string to trigger
+            in-loop repair.
+        max_output_retries: Maximum number of in-loop repair turns when output
+            parsing or validation fails (default ``3``; ``0`` disables repair).
 
     Returns:
         A :class:`PatternResult` whose ``value`` is the final LLM
-        response, ``score`` is ``None``, and ``metadata`` includes
-        ``rounds`` and ``tool_calls_made``.
+        response (hydrated to the schema type when *schema* is supplied),
+        ``score`` is ``None``, and ``metadata`` includes ``rounds`` and
+        ``tool_calls_made``.
 
     Metadata:
         rounds (int): Number of think-act-observe cycles completed.
@@ -479,6 +647,14 @@ async def react_loop(
             ``summarizer`` was supplied, so an earlier-conversation summary was
             injected into that round's active window. Always 0 when no
             ``summarizer`` is provided.
+        output_repair_attempts (int): Number of repair turns sent after final
+            output JSON parsing or validation failed.
+        schema_name (str | None): Resolved schema name, or ``None`` when no
+            schema was supplied.
+        response_format_sent (bool): Whether a ``response_format`` payload was
+            included in provider requests.
+        validated (bool): ``True`` when a schema or validator was active and
+            accepted the final output; ``False`` otherwise.
         messages (tuple[dict, ...]): The full conversation transcript after the
             loop, including the seeded input, every assistant/tool turn, and the
             final assistant answer. Feed back in via ``messages=`` to continue.
@@ -497,7 +673,15 @@ async def react_loop(
         max_tokens,
         max_history_messages,
         max_tool_calls_per_round,
+        max_output_retries,
     )
+    resolved = resolve_schema(
+        schema,
+        schema_name=schema_name,
+        strict=strict,
+        response_format=response_format,
+    )
+    output_active = schema is not None or validator is not None
     tracker = CostTracker()
     metadata: dict[str, Any] = {
         "rounds": 0,
@@ -508,11 +692,22 @@ async def react_loop(
         "messages_trimmed": 0,
         "summarized": 0,
         "termination_reason": None,
+        "output_repair_attempts": 0,
+        "schema_name": resolved.schema_name,
+        "response_format_sent": resolved.response_format is not None,
+        "validated": False,
     }
     tool_schemas = [tool.to_schema() for tool in tools]
     tool_lookup = _build_tool_lookup(tools)
     history = _seed_messages(prompt, messages)
     summary_cache: dict[int, str] = {}
+    complete_kwargs: dict[str, Any] = {
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "tools": tool_schemas,
+    }
+    if resolved.response_format is not None:
+        complete_kwargs["response_format"] = resolved.response_format
 
     for round_num in range(1, max_rounds + 1):
         if max_history_messages is not None:
@@ -537,22 +732,67 @@ async def react_loop(
             max_cost,
             retry,
             trace,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            tools=tool_schemas,
+            **complete_kwargs,
         )
         _note_truncation(response, metadata, "react_loop")
         metadata["rounds"] = round_num
 
         if not response.has_tool_calls:
-            metadata["termination_reason"] = TerminationReason.NATURAL
+            if not output_active:
+                metadata["termination_reason"] = TerminationReason.NATURAL
+                history.append(assistant_message(response.content))
+                return PatternResult[str](
+                    value=response.content,
+                    score=None,
+                    cost=tracker.to_usage(),
+                    metadata=MappingProxyType({**metadata, "messages": tuple(history)}),
+                )
+
+            hydrated_value: Any = None
+            try:
+                raw_value = extract_json(response.content)
+            except ValueError as exc:
+                validation_error: str | None = f"JSON parse failed: {exc}"
+            else:
+                with add_usage_on_error(tracker):
+                    hydrated_value, schema_error = resolved.validate_and_hydrate(
+                        raw_value
+                    )
+                    if schema_error is not None:
+                        validation_error = schema_error
+                    else:
+                        validation_error = (
+                            None
+                            if validator is None
+                            else normalize_validation_error(validator(hydrated_value))
+                        )
+
             history.append(assistant_message(response.content))
-            return PatternResult[str](
-                value=response.content,
-                score=None,
-                cost=tracker.to_usage(),
-                metadata=MappingProxyType({**metadata, "messages": tuple(history)}),
-            )
+            if validation_error is None:
+                metadata["validated"] = True
+                metadata["termination_reason"] = TerminationReason.NATURAL
+                return PatternResult(
+                    value=hydrated_value,
+                    score=None,
+                    cost=tracker.to_usage(),
+                    metadata=MappingProxyType({**metadata, "messages": tuple(history)}),
+                )
+
+            repair_attempts = int(metadata["output_repair_attempts"])
+            if repair_attempts >= max_output_retries:
+                metadata["messages"] = tuple(history)
+                raise PatternError(
+                    validation_error,
+                    cost=tracker.to_usage(),
+                    metadata=dict(metadata),
+                )
+
+            if round_num == max_rounds:
+                break
+
+            metadata["output_repair_attempts"] = repair_attempts + 1
+            history.append(user_message(_output_repair_message(validation_error)))
+            continue
 
         history.append(_build_assistant_message(response))
 
@@ -699,8 +939,11 @@ async def stream_react_loop(
                 response_sink=round_responses,
                 **stream_kwargs,
             )
-            async for chunk in round_stream.text_stream:
-                yield TextDeltaEvent(delta=chunk, round=round_num)
+            try:
+                async for chunk in round_stream.text_stream:
+                    yield TextDeltaEvent(delta=chunk, round=round_num)
+            finally:
+                await _close_stream(round_stream.text_stream)
 
             response = (
                 round_responses[-1] if round_responses else LLMResponse(content="")
