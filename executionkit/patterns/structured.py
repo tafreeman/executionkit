@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from executionkit.cost import CostTracker
 from executionkit.engine.json_extraction import extract_json
-from executionkit.engine.messages import user_message
+from executionkit.engine.messages import assistant_message, user_message
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.errors import PatternError
 from executionkit.patterns._schema import (
@@ -22,28 +22,40 @@ from executionkit.patterns._schema import (
 from executionkit.patterns._schema import resolve_schema
 from executionkit.patterns.base import add_usage_on_error, checked_complete
 from executionkit.protocols import LLMProvider  # noqa: TC001
-from executionkit.types import PatternResult, TokenUsage
+from executionkit.types import PatternResult, TextPart, TokenUsage
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from executionkit.observability import TraceCallback
+    from executionkit.types import UserPrompt
 
 _T = TypeVar("_T")
 
+_JSON_INSTRUCTION = (
+    "Return a valid JSON object or array only. "
+    "Do not include markdown fences or extra commentary."
+)
 
-def _json_prompt(prompt: str) -> str:
-    return (
-        "Return a valid JSON object or array only. "
-        "Do not include markdown fences or extra commentary.\n\n"
-        f"{prompt}"
-    )
+
+def _json_prompt(prompt: UserPrompt) -> UserPrompt:
+    if isinstance(prompt, str):
+        return f"{_JSON_INSTRUCTION}\n\n{prompt}"
+    if isinstance(prompt, (bytes, bytearray)):
+        raise TypeError(
+            "User prompt cannot be raw bytes; wrap binary data in "
+            "ImagePart.from_bytes(), AudioPart.from_bytes(), or "
+            "DocumentPart.from_bytes()."
+        )
+    if not prompt:
+        raise ValueError("Multimodal prompt sequence must not be empty")
+    return [TextPart(_JSON_INSTRUCTION), *prompt]
 
 
 @overload
 async def structured(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     schema: type[_T],
     schema_name: str | None = None,
@@ -63,7 +75,7 @@ async def structured(
 @overload
 async def structured(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     schema: Mapping[str, Any] | None = None,
     schema_name: str | None = None,
@@ -82,7 +94,7 @@ async def structured(
 
 async def structured(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     schema: type[Any] | Mapping[str, Any] | None = None,
     schema_name: str | None = None,
@@ -144,9 +156,10 @@ async def structured(
     if resolved.response_format is not None:
         call_kwargs["response_format"] = resolved.response_format
 
+    initial_message = user_message(_json_prompt(prompt))
     response = await checked_complete(
         provider,
-        [user_message(_json_prompt(prompt))],
+        [initial_message],
         tracker,
         max_cost,
         retry,
@@ -186,18 +199,31 @@ async def structured(
             break
 
         metadata["repair_attempts"] += 1
-        repair_prompt = (
-            "The previous response was not valid structured output.\n"
-            f"Error: {last_error}\n\n"
-            "Original task:\n"
-            f"{prompt}\n\n"
-            "Previous response:\n"
-            f"{latest_text}\n\n"
-            "Return a corrected JSON object or array only."
-        )
+        if isinstance(prompt, str):
+            repair_messages: list[dict[str, Any]] = [
+                user_message(
+                    "The previous response was not valid structured output.\n"
+                    f"Error: {last_error}\n\n"
+                    "Original task:\n"
+                    f"{prompt}\n\n"
+                    "Previous response:\n"
+                    f"{latest_text}\n\n"
+                    "Return a corrected JSON object or array only."
+                )
+            ]
+        else:
+            repair_messages = [
+                initial_message,
+                assistant_message(latest_text),
+                user_message(
+                    "The previous response was not valid structured output.\n"
+                    f"Error: {last_error}\n\n"
+                    "Return a corrected JSON object or array only."
+                ),
+            ]
         repair_response = await checked_complete(
             provider,
-            [user_message(repair_prompt)],
+            repair_messages,
             tracker,
             max_cost,
             retry,

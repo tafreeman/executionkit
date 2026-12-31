@@ -5,10 +5,47 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from executionkit.types import AudioPart, DocumentPart, ImagePart, TextPart
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from executionkit.protocols import ToolCall
+    from executionkit.types import UserPrompt
+
+
+def serialize_content(content: UserPrompt) -> str | list[dict[str, Any]]:
+    """Serialize a user prompt to OpenAI-compatible message ``content``.
+
+    Plain ``str`` inputs are returned unchanged so existing callers and strict
+    endpoints see no wire format change. Sequences of ``str`` and
+    :data:`~executionkit.types.ContentPart` instances are converted into an
+    OpenAI-compatible list of content blocks (``text``, ``image_url``,
+    ``input_audio``, ``file``).
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, (bytes, bytearray)):
+        raise TypeError(
+            "User prompt cannot be raw bytes; wrap binary data in "
+            "ImagePart.from_bytes(), AudioPart.from_bytes(), or "
+            "DocumentPart.from_bytes()."
+        )
+    if not content:
+        raise ValueError("Multimodal prompt sequence must not be empty")
+
+    blocks: list[dict[str, Any]] = []
+    for part in content:
+        if isinstance(part, str):
+            blocks.append({"type": "text", "text": part})
+        elif isinstance(part, (TextPart, ImagePart, AudioPart, DocumentPart)):
+            blocks.append(part.to_content_block())
+        else:
+            raise TypeError(
+                f"Unsupported content part {type(part).__name__!r}; expected "
+                "str, TextPart, ImagePart, AudioPart, or DocumentPart"
+            )
+    return blocks
 
 
 def system_message(content: str) -> dict[str, Any]:
@@ -16,9 +53,9 @@ def system_message(content: str) -> dict[str, Any]:
     return {"role": "system", "content": content}
 
 
-def user_message(content: str) -> dict[str, Any]:
+def user_message(content: UserPrompt) -> dict[str, Any]:
     """Return an OpenAI-compatible user role message dict."""
-    return {"role": "user", "content": content}
+    return {"role": "user", "content": serialize_content(content)}
 
 
 def assistant_message(content: str) -> dict[str, Any]:

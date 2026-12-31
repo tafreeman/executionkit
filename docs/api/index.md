@@ -49,6 +49,12 @@ when a guide names it as an extension point.
 | `Evaluator` | Async response-score callback type. | [Patterns](core.md) |
 | `CheckpointCallback` | Loop checkpoint callback type. | [Patterns](core.md) |
 | `PatternStep` | Callable protocol accepted by `pipe`. | [Patterns](core.md) |
+| `TextPart` | Plain text content block for multimodal prompts. | [Patterns](core.md) |
+| `ImagePart` | Image content block (`image_url`) from URL, bytes, or file path. | [Patterns](core.md) |
+| `AudioPart` | Audio content block (`input_audio`) from bytes, file path, or URL. | [Patterns](core.md) |
+| `DocumentPart` | Document content block (`file`) from URL, bytes, or file path. | [Patterns](core.md) |
+| `ContentPart` | Union of typed multimodal content parts (`TextPart`, `ImagePart`, `AudioPart`, `DocumentPart`). | [Patterns](core.md) |
+| `UserPrompt` | Prompt input type alias (`str` or sequence of `str` and `ContentPart`). | [Patterns](core.md) |
 
 ## Providers and responses
 

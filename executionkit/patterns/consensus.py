@@ -17,6 +17,7 @@ from executionkit.types import PatternResult, TokenUsage, VotingStrategy
 if TYPE_CHECKING:
     from executionkit.observability import TraceCallback
     from executionkit.protocols import LLMProvider
+    from executionkit.types import UserPrompt
 
 
 _DEFAULT_TEMPERATURE: float = 0.9
@@ -28,7 +29,7 @@ _DEFAULT_CONSENSUS_CONCURRENCY: int = 5
 
 async def consensus(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     num_samples: int = 5,
     strategy: VotingStrategy | str = "majority",
