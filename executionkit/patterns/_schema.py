@@ -63,6 +63,8 @@ def _structured_schema_options(strict: bool) -> _SchemaCompilerOptions:
 
 StructuredValue = dict[str, Any] | list[Any]
 StructuredValidator = Callable[[StructuredValue], str | None | bool]
+"""Return ``None``, ``True``, or ``""`` to accept a value; otherwise return
+``False`` or an error string to trigger repair."""
 SchemaHydrator = Callable[[StructuredValue], tuple[Any, str | None]]
 
 _DEFAULT_SCHEMA_NAME = "structured_output"

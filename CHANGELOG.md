@@ -16,6 +16,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - `TokenUsage`, `CostTracker`, trace events and `TraceCollector.summary()` count
   cached input, cache-write and reasoning tokens. `estimate_cost()` takes
   `cached_input_rate` and `cache_write_rate`, and both default to `input_rate`.
+- `react_loop()`, `Kit.react()` and `Kit.turn()` take `schema` and `validator`. They
+  check the final answer, ask the model to repair one that fails, and return a typed
+  value. `Kit.structured()` runs `structured()` and adds its usage to the kit's total.
 
 ### Changed
 
