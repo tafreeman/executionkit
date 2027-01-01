@@ -6,11 +6,25 @@ reassignment; it does not make caller-supplied nested objects immutable.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+import base64
+import mimetypes
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Final,
+    Generic,
+    Literal,
+    TypeAlias,
+    TypeVar,
+    cast,
+    overload,
+)
+from urllib.parse import urlparse
 
 from executionkit._constants import DEFAULT_TOOL_TIMEOUT_SECONDS
 from executionkit._tool_schema import build_tool_spec
@@ -561,3 +575,437 @@ pattern loops await the result when one is returned.  Exceptions raised by
 the callback are logged and swallowed so a failing checkpoint never aborts
 the loop.
 """
+
+
+# ---------------------------------------------------------------------------
+# Multimodal content parts
+# ---------------------------------------------------------------------------
+
+DEFAULT_MAX_MEDIA_BYTES: Final[int] = 20 * 1024 * 1024
+"""Default maximum inline media payload size in bytes (20 MiB)."""
+
+ImageDetail: TypeAlias = Literal["auto", "low", "high"]
+"""Allowed OpenAI ``image_url.detail`` levels."""
+
+_VALID_IMAGE_DETAILS: Final[frozenset[str]] = frozenset({"auto", "low", "high"})
+
+_SUPPORTED_IMAGE_MIME_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+    }
+)
+
+_AUDIO_MIME_TO_FORMAT: Final[dict[str, str]] = {
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/wave": "wav",
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/ogg": "ogg",
+    "audio/flac": "flac",
+    "audio/x-flac": "flac",
+    "audio/mp4": "m4a",
+    "audio/m4a": "m4a",
+    "audio/x-m4a": "m4a",
+    "audio/webm": "webm",
+    "audio/aac": "aac",
+}
+
+_SUPPORTED_AUDIO_FORMATS: Final[frozenset[str]] = frozenset(
+    _AUDIO_MIME_TO_FORMAT.values()
+)
+
+_SUPPORTED_DOCUMENT_MIME_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "application/pdf",
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "text/html",
+        "application/json",
+        "application/xml",
+        "text/xml",
+    }
+)
+
+# Canonical suffix mappings checked before stdlib mimetypes so MIME resolution
+# is deterministic across Linux/macOS/Windows where OS registries differ or
+# return non-canonical types (e.g. .flac -> audio/x-flac, .csv ->
+# application/vnd.ms-excel, .webm -> video/webm, .aac -> audio/vnd.dlna.adts).
+_CANONICAL_SUFFIX_MIME_TYPES: Final[dict[str, str]] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+    ".txt": "text/plain",
+    ".csv": "text/csv",
+    ".md": "text/markdown",
+    ".html": "text/html",
+    ".json": "application/json",
+    ".xml": "application/xml",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".webm": "audio/webm",
+    ".aac": "audio/aac",
+}
+
+
+def _validate_max_bytes(max_bytes: int) -> None:
+    if max_bytes < 1:
+        raise ValueError(f"max_bytes must be >= 1, got {max_bytes}")
+
+
+def _validate_media_bytes(data: bytes, *, max_bytes: int, kind: str) -> None:
+    _validate_max_bytes(max_bytes)
+    if not isinstance(data, bytes):
+        raise ValueError(f"{kind} data must be bytes, got {type(data).__name__}")
+    if not data:
+        raise ValueError(f"{kind} data must not be empty")
+    if len(data) > max_bytes:
+        raise ValueError(
+            f"{kind} payload size ({len(data)} bytes) exceeds maximum allowed "
+            f"size ({max_bytes} bytes)"
+        )
+
+
+def _read_media_file(
+    path: str | Path, *, max_bytes: int, kind: str
+) -> tuple[Path, bytes]:
+    _validate_max_bytes(max_bytes)
+    file_path = Path(path)
+    if not file_path.exists():
+        raise ValueError(f"{kind} file not found: {file_path}")
+    if not file_path.is_file():
+        raise ValueError(f"{kind} path is not a regular file: {file_path}")
+    size = file_path.stat().st_size
+    if size == 0:
+        raise ValueError(f"{kind} file is empty: {file_path}")
+    if size > max_bytes:
+        raise ValueError(
+            f"{kind} file size ({size} bytes) exceeds maximum allowed size "
+            f"({max_bytes} bytes): {file_path}"
+        )
+    return file_path, file_path.read_bytes()
+
+
+def _guess_media_type(name: str | Path) -> str | None:
+    if isinstance(name, Path):
+        suffix = name.suffix.lower()
+    else:
+        parsed = urlparse(name)
+        suffix = (
+            PurePosixPath(parsed.path).suffix.lower()
+            if parsed.scheme in {"http", "https"}
+            else Path(name).suffix.lower()
+        )
+    canonical = _CANONICAL_SUFFIX_MIME_TYPES.get(suffix)
+    if canonical is not None:
+        return canonical
+    guessed, _ = mimetypes.guess_type(str(name))
+    return guessed.lower() if guessed else None
+
+
+def _validate_url(url: str, *, allow_data_prefix: str | None = None) -> str:
+    stripped = url.strip()
+    if not stripped:
+        raise ValueError("URL must not be empty")
+    parsed = urlparse(stripped)
+    if parsed.scheme in {"http", "https"}:
+        if not parsed.netloc:
+            raise ValueError(f"URL is missing host: {url!r}")
+        return stripped
+    if allow_data_prefix is not None and stripped.startswith(allow_data_prefix):
+        return stripped
+    allowed = (
+        f"http://, https://, or {allow_data_prefix}"
+        if allow_data_prefix is not None
+        else "http:// or https://"
+    )
+    raise ValueError(f"URL must start with {allowed}; got {url!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class TextPart:
+    """Plain text content block for multimodal user prompts."""
+
+    text: str
+
+    def to_content_block(self) -> dict[str, Any]:
+        """Serialize to an OpenAI-compatible ``text`` content block."""
+        return {"type": "text", "text": self.text}
+
+
+@dataclass(frozen=True, slots=True)
+class ImagePart:
+    """Image content block serialized as an OpenAI ``image_url`` part.
+
+    Construct via :meth:`from_url`, :meth:`from_bytes`, or :meth:`from_path`.
+    """
+
+    url: str
+    detail: ImageDetail | None = None
+    media_type: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.url or not self.url.strip():
+            raise ValueError("ImagePart.url must not be empty")
+        if self.detail is not None and self.detail not in _VALID_IMAGE_DETAILS:
+            raise ValueError(
+                f"ImagePart.detail must be one of {sorted(_VALID_IMAGE_DETAILS)}, "
+                f"got {self.detail!r}"
+            )
+
+    @classmethod
+    def from_url(
+        cls,
+        url: str,
+        *,
+        detail: ImageDetail | None = None,
+    ) -> ImagePart:
+        """Build an :class:`ImagePart` from an ``http(s)://`` or ``data:image/`` URL."""
+        validated = _validate_url(url, allow_data_prefix="data:image/")
+        return cls(url=validated, detail=detail)
+
+    @classmethod
+    def from_bytes(
+        cls,
+        data: bytes,
+        *,
+        media_type: str,
+        detail: ImageDetail | None = None,
+        max_bytes: int = DEFAULT_MAX_MEDIA_BYTES,
+    ) -> ImagePart:
+        """Build an :class:`ImagePart` from raw image bytes encoded as a data URI."""
+        _validate_media_bytes(data, max_bytes=max_bytes, kind="Image")
+        normalized = media_type.strip().lower()
+        if normalized not in _SUPPORTED_IMAGE_MIME_TYPES:
+            raise ValueError(
+                f"Unsupported image MIME type {media_type!r}; expected one of "
+                f"{sorted(_SUPPORTED_IMAGE_MIME_TYPES)}"
+            )
+        encoded = base64.b64encode(data).decode("ascii")
+        return cls(
+            url=f"data:{normalized};base64,{encoded}",
+            detail=detail,
+            media_type=normalized,
+        )
+
+    @classmethod
+    def from_path(
+        cls,
+        path: str | Path,
+        *,
+        media_type: str | None = None,
+        detail: ImageDetail | None = None,
+        max_bytes: int = DEFAULT_MAX_MEDIA_BYTES,
+    ) -> ImagePart:
+        """Build an :class:`ImagePart` by reading and base64-encoding a local file."""
+        file_path, data = _read_media_file(path, max_bytes=max_bytes, kind="Image")
+        resolved_type = media_type or _guess_media_type(file_path)
+        if not resolved_type:
+            raise ValueError(f"Could not determine image MIME type for {file_path}")
+        return cls.from_bytes(
+            data,
+            media_type=resolved_type,
+            detail=detail,
+            max_bytes=max_bytes,
+        )
+
+    def to_content_block(self) -> dict[str, Any]:
+        """Serialize to an OpenAI-compatible ``image_url`` content block."""
+        image_url: dict[str, Any] = {"url": self.url}
+        if self.detail is not None:
+            image_url["detail"] = self.detail
+        return {"type": "image_url", "image_url": image_url}
+
+
+@dataclass(frozen=True, slots=True)
+class AudioPart:
+    """Audio content block serialized as an OpenAI ``input_audio`` part.
+
+    Construct via :meth:`from_bytes`, :meth:`from_path`, or :meth:`from_url`.
+    """
+
+    data: str
+    format: str
+    media_type: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.data or not self.data.strip():
+            raise ValueError("AudioPart.data must not be empty")
+        normalized_format = self.format.strip().lower()
+        if normalized_format not in _SUPPORTED_AUDIO_FORMATS:
+            raise ValueError(
+                f"Unsupported audio format {self.format!r}; expected one of "
+                f"{sorted(_SUPPORTED_AUDIO_FORMATS)}"
+            )
+        if normalized_format != self.format:
+            object.__setattr__(self, "format", normalized_format)
+
+    @classmethod
+    def _resolve_audio_format(cls, media_type: str) -> tuple[str, str]:
+        normalized = media_type.strip().lower()
+        audio_format = _AUDIO_MIME_TO_FORMAT.get(normalized)
+        if audio_format is None:
+            raise ValueError(
+                f"Unsupported audio MIME type {media_type!r}; expected one of "
+                f"{sorted(_AUDIO_MIME_TO_FORMAT)}"
+            )
+        return normalized, audio_format
+
+    @classmethod
+    def from_url(
+        cls,
+        url: str,
+        *,
+        media_type: str | None = None,
+    ) -> AudioPart:
+        """Build an :class:`AudioPart` referencing an ``http(s)://`` audio URL."""
+        validated = _validate_url(url)
+        resolved_type = media_type or _guess_media_type(validated)
+        if not resolved_type:
+            raise ValueError(f"Could not determine audio MIME type for {url!r}")
+        normalized, audio_format = cls._resolve_audio_format(resolved_type)
+        return cls(data=validated, format=audio_format, media_type=normalized)
+
+    @classmethod
+    def from_bytes(
+        cls,
+        data: bytes,
+        *,
+        media_type: str,
+        max_bytes: int = DEFAULT_MAX_MEDIA_BYTES,
+    ) -> AudioPart:
+        """Build an :class:`AudioPart` from raw audio bytes encoded as base64."""
+        _validate_media_bytes(data, max_bytes=max_bytes, kind="Audio")
+        normalized, audio_format = cls._resolve_audio_format(media_type)
+        encoded = base64.b64encode(data).decode("ascii")
+        return cls(data=encoded, format=audio_format, media_type=normalized)
+
+    @classmethod
+    def from_path(
+        cls,
+        path: str | Path,
+        *,
+        media_type: str | None = None,
+        max_bytes: int = DEFAULT_MAX_MEDIA_BYTES,
+    ) -> AudioPart:
+        """Build an :class:`AudioPart` by reading and base64-encoding a local file."""
+        file_path, data = _read_media_file(path, max_bytes=max_bytes, kind="Audio")
+        resolved_type = media_type or _guess_media_type(file_path)
+        if not resolved_type:
+            raise ValueError(f"Could not determine audio MIME type for {file_path}")
+        return cls.from_bytes(data, media_type=resolved_type, max_bytes=max_bytes)
+
+    def to_content_block(self) -> dict[str, Any]:
+        """Serialize to an OpenAI-compatible ``input_audio`` content block."""
+        return {
+            "type": "input_audio",
+            "input_audio": {
+                "data": self.data,
+                "format": self.format,
+            },
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentPart:
+    """Document content block serialized as an OpenAI ``file`` part.
+
+    Construct via :meth:`from_url`, :meth:`from_bytes`, or :meth:`from_path`.
+    """
+
+    file_data: str
+    filename: str | None = None
+    media_type: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.file_data or not self.file_data.strip():
+            raise ValueError("DocumentPart.file_data must not be empty")
+
+    @classmethod
+    def _validate_document_mime(cls, media_type: str) -> str:
+        normalized = media_type.strip().lower()
+        if normalized not in _SUPPORTED_DOCUMENT_MIME_TYPES:
+            raise ValueError(
+                f"Unsupported document MIME type {media_type!r}; expected one of "
+                f"{sorted(_SUPPORTED_DOCUMENT_MIME_TYPES)}"
+            )
+        return normalized
+
+    @classmethod
+    def from_url(
+        cls,
+        url: str,
+        *,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> DocumentPart:
+        """Build a :class:`DocumentPart` from an ``http(s)://`` or ``data:`` URL."""
+        validated = _validate_url(url, allow_data_prefix="data:")
+        normalized: str | None = None
+        if media_type is not None:
+            normalized = cls._validate_document_mime(media_type)
+        return cls(file_data=validated, filename=filename, media_type=normalized)
+
+    @classmethod
+    def from_bytes(
+        cls,
+        data: bytes,
+        *,
+        media_type: str,
+        filename: str | None = None,
+        max_bytes: int = DEFAULT_MAX_MEDIA_BYTES,
+    ) -> DocumentPart:
+        """Build a :class:`DocumentPart` from raw document bytes as a data URI."""
+        _validate_media_bytes(data, max_bytes=max_bytes, kind="Document")
+        normalized = cls._validate_document_mime(media_type)
+        encoded = base64.b64encode(data).decode("ascii")
+        return cls(
+            file_data=f"data:{normalized};base64,{encoded}",
+            filename=filename,
+            media_type=normalized,
+        )
+
+    @classmethod
+    def from_path(
+        cls,
+        path: str | Path,
+        *,
+        media_type: str | None = None,
+        filename: str | None = None,
+        max_bytes: int = DEFAULT_MAX_MEDIA_BYTES,
+    ) -> DocumentPart:
+        """Build a :class:`DocumentPart` by reading and base64-encoding a local file."""
+        file_path, data = _read_media_file(path, max_bytes=max_bytes, kind="Document")
+        resolved_type = media_type or _guess_media_type(file_path)
+        if not resolved_type:
+            raise ValueError(f"Could not determine document MIME type for {file_path}")
+        return cls.from_bytes(
+            data,
+            media_type=resolved_type,
+            filename=filename if filename is not None else file_path.name,
+            max_bytes=max_bytes,
+        )
+
+    def to_content_block(self) -> dict[str, Any]:
+        """Serialize to an OpenAI-compatible ``file`` content block."""
+        file_payload: dict[str, Any] = {"file_data": self.file_data}
+        if self.filename is not None:
+            file_payload["filename"] = self.filename
+        return {"type": "file", "file": file_payload}
+
+
+ContentPart: TypeAlias = TextPart | ImagePart | AudioPart | DocumentPart
+"""Union of typed multimodal content parts accepted in user prompts."""
+
+UserPrompt: TypeAlias = str | Sequence[str | ContentPart]
+"""Prompt input accepted by patterns: a plain string or sequence of text/media parts."""

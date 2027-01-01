@@ -65,8 +65,12 @@ from executionkit.provider import (
 from executionkit.routing import FallbackProvider, Router, RouteRule
 from executionkit.telemetry import CallRecord, TraceCollector
 from executionkit.types import (
+    AudioPart,
     CheckpointCallback,
+    ContentPart,
+    DocumentPart,
     Evaluator,
+    ImagePart,
     PatternResult,
     RoundCompleteEvent,
     RunContext,
@@ -74,10 +78,12 @@ from executionkit.types import (
     StreamingPatternResult,
     TerminationReason,
     TextDeltaEvent,
+    TextPart,
     TokenUsage,
     Tool,
     ToolCallEvent,
     ToolResultEvent,
+    UserPrompt,
     VotingStrategy,
     tool,
 )
@@ -97,20 +103,24 @@ __all__ = [
     "ApprovalGate",
     "ApprovalRequest",
     "ApprovalTimeoutError",
+    "AudioPart",
     "BudgetExhaustedError",
     "CallRecord",
     "CheckpointCallback",
     "ClaudeAgentProvider",
     "ConsensusFailedError",
+    "ContentPart",
     "ConvergenceDetector",
     "ConversationScript",
     "CostTracker",
+    "DocumentPart",
     "EvalCase",
     "EvalReport",
     "EvalResult",
     "Evaluator",
     "ExecutionKitError",
     "FallbackProvider",
+    "ImagePart",
     "Kit",
     "LLMError",
     "LLMProvider",
@@ -138,6 +148,7 @@ __all__ = [
     "StreamingProvider",
     "TerminationReason",
     "TextDeltaEvent",
+    "TextPart",
     "TokenBucket",
     "TokenUsage",
     "Tool",
@@ -149,6 +160,7 @@ __all__ = [
     "TraceCollector",
     "TraceEvent",
     "Turn",
+    "UserPrompt",
     "VotingStrategy",
     "Workflow",
     "WorkflowCheckpoint",
@@ -213,14 +225,14 @@ def _run_sync(coro: Coroutine[Any, Any, _T]) -> _T:
 
 
 def consensus_sync(
-    provider: LLMProvider, prompt: str, **kwargs: Any
+    provider: LLMProvider, prompt: UserPrompt, **kwargs: Any
 ) -> PatternResult[str]:
     """Synchronous wrapper for :func:`consensus`."""
     return _run_sync(consensus(provider, prompt, **kwargs))
 
 
 def refine_loop_sync(
-    provider: LLMProvider, prompt: str, **kwargs: Any
+    provider: LLMProvider, prompt: UserPrompt, **kwargs: Any
 ) -> PatternResult[str]:
     """Synchronous wrapper for :func:`refine_loop`."""
     return _run_sync(refine_loop(provider, prompt, **kwargs))
@@ -229,7 +241,7 @@ def refine_loop_sync(
 @overload
 def react_loop_sync(
     provider: ToolCallingProvider,
-    prompt: str,
+    prompt: UserPrompt,
     tools: Sequence[Tool] = (),
     *,
     schema: type[_T],
@@ -245,7 +257,7 @@ def react_loop_sync(
 @overload
 def react_loop_sync(
     provider: ToolCallingProvider,
-    prompt: str,
+    prompt: UserPrompt,
     tools: Sequence[Tool] = (),
     *,
     schema: Mapping[str, Any],
@@ -261,7 +273,7 @@ def react_loop_sync(
 @overload
 def react_loop_sync(
     provider: ToolCallingProvider,
-    prompt: str,
+    prompt: UserPrompt,
     tools: Sequence[Tool] = (),
     *,
     schema: None = None,
@@ -277,7 +289,7 @@ def react_loop_sync(
 @overload
 def react_loop_sync(
     provider: ToolCallingProvider,
-    prompt: str,
+    prompt: UserPrompt,
     tools: Sequence[Tool] = (),
     *,
     schema: None = None,
@@ -292,7 +304,7 @@ def react_loop_sync(
 
 def react_loop_sync(
     provider: ToolCallingProvider,
-    prompt: str,
+    prompt: UserPrompt,
     tools: Sequence[Tool] = (),
     **kwargs: Any,
 ) -> PatternResult[Any]:
@@ -310,7 +322,7 @@ def pipe_sync(
 @overload
 def structured_sync(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     schema: type[_T],
     schema_name: str | None = None,
@@ -330,7 +342,7 @@ def structured_sync(
 @overload
 def structured_sync(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     schema: Mapping[str, Any] | None = None,
     schema_name: str | None = None,
@@ -349,7 +361,7 @@ def structured_sync(
 
 def structured_sync(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     schema: type[Any] | Mapping[str, Any] | None = None,
     schema_name: str | None = None,

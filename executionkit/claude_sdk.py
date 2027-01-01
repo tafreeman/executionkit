@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import time
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -148,6 +149,42 @@ def _retry_after_from(resets_at: int | None) -> float:
     return max(1.0, float(resets_at) - time.time())
 
 
+def _extract_message_text(content: Any) -> str:
+    """Extract plain text from a message ``content`` field.
+
+    Accepts ``None``, ``str``, and list-based OpenAI content arrays containing
+    only ``{"type": "text", "text": ...}`` blocks. Raises :exc:`PermanentError`
+    if a content array contains any non-text media part (such as ``image_url``,
+    ``input_audio``, or ``file``).
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        text_parts: list[str] = []
+        for part in content:
+            if (
+                isinstance(part, Mapping)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+            ):
+                text_parts.append(part["text"])
+            else:
+                part_type = (
+                    part.get("type", type(part).__name__)
+                    if isinstance(part, Mapping)
+                    else type(part).__name__
+                )
+                raise PermanentError(
+                    f"ClaudeAgentProvider does not support non-text content part "
+                    f"{part_type!r}: the Claude Agent SDK transport accepts text "
+                    f"prompts only. Use Provider for multimodal inputs."
+                )
+        return "\n".join(text_parts)
+    return str(content)
+
+
 def _split_messages(messages: Sequence[dict[str, Any]]) -> tuple[str | None, str]:
     """Split OpenAI-style *messages* into an Agent SDK ``(system, prompt)`` pair.
 
@@ -163,8 +200,7 @@ def _split_messages(messages: Sequence[dict[str, Any]]) -> tuple[str | None, str
     turns: list[tuple[str, str]] = []
     for message in messages:
         role = str(message.get("role", "user"))
-        content = message.get("content")
-        text = "" if content is None else str(content)
+        text = _extract_message_text(message.get("content"))
         if role == "system":
             system_parts.append(text)
         else:
@@ -436,15 +472,16 @@ class ClaudeAgentProvider:
     ) -> AsyncIterator[str]:
         """Return an async iterator over text deltas (call without ``await``)."""
         self._check_unsupported(temperature, max_tokens, tools)
-        return self._stream(messages, usage_sink)
+        system, prompt = _split_messages(messages)
+        return self._stream(system, prompt, usage_sink)
 
     async def _stream(
         self,
-        messages: Sequence[dict[str, Any]],
+        system: str | None,
+        prompt: str,
         usage_sink: list[LLMResponse] | None,
     ) -> AsyncIterator[str]:
         """Drive the harness with partial messages on, yielding text deltas."""
-        system, prompt = _split_messages(messages)
         options = self._build_options(system, include_partial_messages=True)
 
         chunks: list[str] = []

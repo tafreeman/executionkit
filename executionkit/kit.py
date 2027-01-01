@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from executionkit.engine.rate_bucket import TokenBucket
     from executionkit.observability import TraceCallback
     from executionkit.patterns._schema import StructuredValidator, StructuredValue
+    from executionkit.types import UserPrompt
 
 _T = TypeVar("_T")
 
@@ -119,14 +120,14 @@ class Kit:
         self._record(result.cost)
         return result
 
-    async def consensus(self, prompt: str, **kwargs: Any) -> PatternResult[str]:
+    async def consensus(self, prompt: UserPrompt, **kwargs: Any) -> PatternResult[str]:
         """Run the :func:`~executionkit.patterns.consensus.consensus` pattern.
 
         All keyword arguments are forwarded unchanged to :func:`consensus`.
         """
         return await self._run_tracked(consensus(self.provider, prompt, **kwargs))
 
-    async def refine(self, prompt: str, **kwargs: Any) -> PatternResult[str]:
+    async def refine(self, prompt: UserPrompt, **kwargs: Any) -> PatternResult[str]:
         """Run the :func:`~executionkit.patterns.refine_loop.refine_loop` pattern.
 
         All keyword arguments are forwarded unchanged to :func:`refine_loop`.
@@ -136,7 +137,7 @@ class Kit:
     @overload
     async def react(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         tools: Sequence[Tool],
         *,
         schema: type[_T],
@@ -151,7 +152,7 @@ class Kit:
     @overload
     async def react(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         tools: Sequence[Tool],
         *,
         schema: Mapping[str, Any],
@@ -166,7 +167,7 @@ class Kit:
     @overload
     async def react(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         tools: Sequence[Tool],
         *,
         schema: None = None,
@@ -181,7 +182,7 @@ class Kit:
     @overload
     async def react(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         tools: Sequence[Tool],
         *,
         schema: None = None,
@@ -194,7 +195,7 @@ class Kit:
     ) -> PatternResult[str]: ...
 
     async def react(
-        self, prompt: str, tools: Sequence[Tool], **kwargs: Any
+        self, prompt: UserPrompt, tools: Sequence[Tool], **kwargs: Any
     ) -> PatternResult[Any]:
         """Run the :func:`~executionkit.patterns.react_loop.react_loop` pattern.
 
@@ -219,7 +220,7 @@ class Kit:
     @overload
     async def turn(
         self,
-        user_text: str,
+        user_text: UserPrompt,
         tools: Sequence[Tool] = (),
         *,
         schema: type[_T],
@@ -234,7 +235,7 @@ class Kit:
     @overload
     async def turn(
         self,
-        user_text: str,
+        user_text: UserPrompt,
         tools: Sequence[Tool] = (),
         *,
         schema: Mapping[str, Any],
@@ -249,7 +250,7 @@ class Kit:
     @overload
     async def turn(
         self,
-        user_text: str,
+        user_text: UserPrompt,
         tools: Sequence[Tool] = (),
         *,
         schema: None = None,
@@ -264,7 +265,7 @@ class Kit:
     @overload
     async def turn(
         self,
-        user_text: str,
+        user_text: UserPrompt,
         tools: Sequence[Tool] = (),
         *,
         schema: None = None,
@@ -278,7 +279,7 @@ class Kit:
 
     async def turn(
         self,
-        user_text: str,
+        user_text: UserPrompt,
         tools: Sequence[Tool] = (),
         **kwargs: Any,
     ) -> PatternResult[Any]:
@@ -318,7 +319,7 @@ class Kit:
     @overload
     async def structured(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         *,
         schema: type[_T],
         schema_name: str | None = None,
@@ -331,7 +332,7 @@ class Kit:
     @overload
     async def structured(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         *,
         schema: Mapping[str, Any] | None = None,
         schema_name: str | None = None,
@@ -341,7 +342,7 @@ class Kit:
         **kwargs: Any,
     ) -> PatternResult[StructuredValue]: ...
 
-    async def structured(self, prompt: str, **kwargs: Any) -> PatternResult[Any]:
+    async def structured(self, prompt: UserPrompt, **kwargs: Any) -> PatternResult[Any]:
         """Run the :func:`~executionkit.patterns.structured.structured` pattern.
 
         All keyword arguments are forwarded unchanged to :func:`structured`.
@@ -370,7 +371,7 @@ class Kit:
 
     async def stream_consensus(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         *,
         temperature: float | None = _STREAM_CONSENSUS_TEMPERATURE,
         max_tokens: int | None = DEFAULT_MAX_TOKENS,
@@ -400,7 +401,7 @@ class Kit:
 
     async def stream_react_loop(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         tools: Sequence[Tool] = (),
         *,
         temperature: float | None = _STREAM_REACT_TEMPERATURE,
@@ -483,7 +484,7 @@ class Kit:
 
     async def _stream_single(
         self,
-        prompt: str,
+        prompt: UserPrompt,
         *,
         temperature: float | None,
         max_tokens: int | None,

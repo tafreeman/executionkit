@@ -26,6 +26,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   database session. The model never sees the parameter, and `deps` stays out of
   traces, approval requests and checkpoints. A tool that needs it fails before the
   first model call when `deps` is missing.
+- Prompts can carry images, audio and documents. Pass a list of strings and
+  `ImagePart`, `AudioPart` or `DocumentPart` wherever a pattern or `Kit` method took a
+  string. `ClaudeAgentProvider` still takes text only and raises `PermanentError` for
+  the rest.
 
 ### Changed
 
