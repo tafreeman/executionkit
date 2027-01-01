@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from itertools import chain
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar, overload
 
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
@@ -344,6 +344,98 @@ def _validate_tool_deps(tools: Sequence[Tool], deps: Any) -> None:
         raise ValueError(
             f"{noun} {names} {verb} a RunContext, but no 'deps' argument was provided."
         )
+
+
+def _init_react_loop_state(
+    prompt: UserPrompt | None,
+    messages: Sequence[dict[str, Any]] | None,
+    tools: Sequence[Tool],
+    deps: Any,
+    **extra_metadata: Any,
+) -> tuple[
+    CostTracker,
+    dict[str, Any],
+    list[dict[str, Any]],
+    dict[str, Tool],
+    list[dict[str, Any]],
+    dict[int, str],
+]:
+    """Initialize shared state, metadata, tools, and history for a ReAct loop."""
+    metadata: dict[str, Any] = {
+        "rounds": 0,
+        "tool_calls_made": 0,
+        "rejected_tool_calls": 0,
+        "truncated_responses": 0,
+        "truncated_observations": 0,
+        "messages_trimmed": 0,
+        "summarized": 0,
+        "termination_reason": None,
+        **extra_metadata,
+    }
+    tool_schemas = [tool.to_schema() for tool in tools]
+    tool_lookup = _build_tool_lookup(tools)
+    _validate_tool_deps(tools, deps)
+    history = _seed_messages(prompt, messages)
+    return CostTracker(), metadata, tool_schemas, tool_lookup, history, {}
+
+
+async def _prepare_round_messages(
+    history: list[dict[str, Any]],
+    max_history_messages: int | None,
+    summarizer: HistorySummarizer | None,
+    tracker: CostTracker,
+    summary_cache: dict[int, str],
+    metadata: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Return the active round window, trimming and summarizing when enabled."""
+    if max_history_messages is None:
+        return history
+    active = _trim_messages(history, max_history_messages)
+    if len(active) < len(history):
+        metadata["messages_trimmed"] = int(metadata["messages_trimmed"]) + 1
+        if summarizer is not None:
+            active = await _summarize_trimmed_window(
+                history, active, summarizer, tracker, summary_cache
+            )
+            metadata["summarized"] = int(metadata["summarized"]) + 1
+    return active
+
+
+async def _dispatch_round_checkpoint(
+    on_checkpoint: CheckpointCallback | None,
+    round_num: int,
+    response: LLMResponse,
+    tracker: CostTracker,
+    history: list[dict[str, Any]],
+    context: str,
+) -> None:
+    """Emit a checkpoint snapshot for a completed tool round when configured."""
+    if on_checkpoint is None:
+        return
+    state = build_react_checkpoint_state(
+        round_index=round_num - 1,
+        last_response=response.content,
+        tool_calls=response.tool_calls,
+        tracker=tracker,
+        messages=history,
+    )
+    await run_checkpoint(on_checkpoint, round_num - 1, state, context=context)
+
+
+def _raise_max_rounds_exceeded(
+    caller: str,
+    metadata: dict[str, Any],
+    history: list[dict[str, Any]],
+    tracker: CostTracker,
+) -> NoReturn:
+    """Record MAX_ITERATIONS state and raise MaxIterationsError."""
+    metadata["termination_reason"] = TerminationReason.MAX_ITERATIONS
+    metadata["messages"] = tuple(history)
+    raise MaxIterationsError(
+        f"{caller} reached max_rounds without a final answer",
+        cost=tracker.to_usage(),
+        metadata=dict(metadata),
+    )
 
 
 def _build_assistant_message(response: Any) -> dict[str, Any]:
@@ -716,26 +808,18 @@ async def react_loop(
         response_format=response_format,
     )
     output_active = schema is not None or validator is not None
-    tracker = CostTracker()
-    metadata: dict[str, Any] = {
-        "rounds": 0,
-        "tool_calls_made": 0,
-        "rejected_tool_calls": 0,
-        "truncated_responses": 0,
-        "truncated_observations": 0,
-        "messages_trimmed": 0,
-        "summarized": 0,
-        "termination_reason": None,
-        "output_repair_attempts": 0,
-        "schema_name": resolved.schema_name,
-        "response_format_sent": resolved.response_format is not None,
-        "validated": False,
-    }
-    tool_schemas = [tool.to_schema() for tool in tools]
-    tool_lookup = _build_tool_lookup(tools)
-    _validate_tool_deps(tools, deps)
-    history = _seed_messages(prompt, messages)
-    summary_cache: dict[int, str] = {}
+    tracker, metadata, tool_schemas, tool_lookup, history, summary_cache = (
+        _init_react_loop_state(
+            prompt,
+            messages,
+            tools,
+            deps,
+            output_repair_attempts=0,
+            schema_name=resolved.schema_name,
+            response_format_sent=resolved.response_format is not None,
+            validated=False,
+        )
+    )
     complete_kwargs: dict[str, Any] = {
         "temperature": temperature,
         "max_tokens": max_tokens,
@@ -745,21 +829,9 @@ async def react_loop(
         complete_kwargs["response_format"] = resolved.response_format
 
     for round_num in range(1, max_rounds + 1):
-        if max_history_messages is not None:
-            active_messages = _trim_messages(history, max_history_messages)
-            if len(active_messages) < len(history):
-                metadata["messages_trimmed"] = int(metadata["messages_trimmed"]) + 1
-                if summarizer is not None:
-                    active_messages = await _summarize_trimmed_window(
-                        history,
-                        active_messages,
-                        summarizer,
-                        tracker,
-                        summary_cache,
-                    )
-                    metadata["summarized"] = int(metadata["summarized"]) + 1
-        else:
-            active_messages = history
+        active_messages = await _prepare_round_messages(
+            history, max_history_messages, summarizer, tracker, summary_cache, metadata
+        )
         response = await checked_complete(
             provider,
             active_messages,
@@ -846,25 +918,11 @@ async def react_loop(
             deps=deps,
         )
 
-        if on_checkpoint is not None:
-            checkpoint_state = build_react_checkpoint_state(
-                round_index=round_num - 1,
-                last_response=response.content,
-                tool_calls=response.tool_calls,
-                tracker=tracker,
-                messages=history,
-            )
-            await run_checkpoint(
-                on_checkpoint, round_num - 1, checkpoint_state, context="react_loop"
-            )
+        await _dispatch_round_checkpoint(
+            on_checkpoint, round_num, response, tracker, history, "react_loop"
+        )
 
-    metadata["termination_reason"] = TerminationReason.MAX_ITERATIONS
-    metadata["messages"] = tuple(history)
-    raise MaxIterationsError(
-        "react_loop() reached max_rounds without a final answer",
-        cost=tracker.to_usage(),
-        metadata=dict(metadata),
-    )
+    _raise_max_rounds_exceeded("react_loop()", metadata, history, tracker)
 
 
 async def stream_react_loop(
@@ -924,41 +982,20 @@ async def stream_react_loop(
         max_tool_calls_per_round,
     )
 
-    tracker = CostTracker()
-    metadata: dict[str, Any] = {
-        "streaming": True,
-        "rounds": 0,
-        "tool_calls_made": 0,
-        "rejected_tool_calls": 0,
-        "truncated_responses": 0,
-        "truncated_observations": 0,
-        "messages_trimmed": 0,
-        "summarized": 0,
-        "termination_reason": None,
-    }
-    tool_schemas = [tool.to_schema() for tool in tools]
-    tool_lookup = _build_tool_lookup(tools)
-    _validate_tool_deps(tools, deps)
-    history = _seed_messages(prompt, messages)
-    summary_cache: dict[int, str] = {}
+    tracker, metadata, tool_schemas, tool_lookup, history, summary_cache = (
+        _init_react_loop_state(prompt, messages, tools, deps, streaming=True)
+    )
 
     async def _event_stream() -> AsyncIterator[StreamEvent]:
         for round_num in range(1, max_rounds + 1):
-            if max_history_messages is not None:
-                active_messages = _trim_messages(history, max_history_messages)
-                if len(active_messages) < len(history):
-                    metadata["messages_trimmed"] = int(metadata["messages_trimmed"]) + 1
-                    if summarizer is not None:
-                        active_messages = await _summarize_trimmed_window(
-                            history,
-                            active_messages,
-                            summarizer,
-                            tracker,
-                            summary_cache,
-                        )
-                        metadata["summarized"] = int(metadata["summarized"]) + 1
-            else:
-                active_messages = history
+            active_messages = await _prepare_round_messages(
+                history,
+                max_history_messages,
+                summarizer,
+                tracker,
+                summary_cache,
+                metadata,
+            )
 
             round_responses: list[LLMResponse] = []
             stream_kwargs: dict[str, Any] = {
@@ -1024,20 +1061,14 @@ async def stream_react_loop(
             for tool_event in tool_events:
                 yield tool_event
 
-            if on_checkpoint is not None:
-                checkpoint_state = build_react_checkpoint_state(
-                    round_index=round_num - 1,
-                    last_response=response.content,
-                    tool_calls=response.tool_calls,
-                    tracker=tracker,
-                    messages=history,
-                )
-                await run_checkpoint(
-                    on_checkpoint,
-                    round_num - 1,
-                    checkpoint_state,
-                    context="stream_react_loop",
-                )
+            await _dispatch_round_checkpoint(
+                on_checkpoint,
+                round_num,
+                response,
+                tracker,
+                history,
+                "stream_react_loop",
+            )
 
             metadata["messages"] = tuple(history)
             yield RoundCompleteEvent(
@@ -1048,13 +1079,7 @@ async def stream_react_loop(
                 termination_reason=None,
             )
 
-        metadata["termination_reason"] = TerminationReason.MAX_ITERATIONS
-        metadata["messages"] = tuple(history)
-        raise MaxIterationsError(
-            "stream_react_loop() reached max_rounds without a final answer",
-            cost=tracker.to_usage(),
-            metadata=dict(metadata),
-        )
+        _raise_max_rounds_exceeded("stream_react_loop()", metadata, history, tracker)
 
     return StreamingPatternResult(
         event_stream=_event_stream(),
