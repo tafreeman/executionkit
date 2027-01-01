@@ -128,6 +128,18 @@ class TestPartialJsonParser:
         assert parser.text == ""
         assert parser.feed("") is None
 
+    @pytest.mark.parametrize("size", [1, 3, 7])
+    def test_feeding_in_chunks_matches_parsing_the_whole_text(self, size: int) -> None:
+        # The bracket in the preamble is not the JSON, which a later fence shows.
+        text = (
+            'See [1].\n```json\n{"a": "x\\u0041\\"", "b": [1.5, {"c": null}]}\n```'
+        )
+        parser = PartialJsonParser()
+        for end in range(size, len(text) + size, size):
+            snapshot = parser.feed(text[end - size : end])
+            assert snapshot == parse_partial_json(text[:end])
+        assert snapshot == {"a": 'xA"', "b": [1.5, {"c": None}]}
+
     def test_snapshot_key_distinguishes_int_and_bool(self) -> None:
         assert _snapshot_key({"a": 1}) != _snapshot_key({"a": True})
         assert _snapshot_key({"a": 0}) != _snapshot_key({"a": False})

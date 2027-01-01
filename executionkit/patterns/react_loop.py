@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from executionkit.engine.retry import RetryConfig
     from executionkit.observability import TraceCallback
     from executionkit.patterns._schema import StructuredValidator, StructuredValue
-    from executionkit.types import CheckpointCallback
+    from executionkit.types import CheckpointCallback, UserPrompt
 
 __all__ = ["react_loop", "stream_react_loop"]
 
@@ -316,7 +316,7 @@ def _validate_react_loop_args(
 
 
 def _seed_messages(
-    prompt: str | None, messages: Sequence[dict[str, Any]] | None
+    prompt: UserPrompt | None, messages: Sequence[dict[str, Any]] | None
 ) -> list[dict[str, Any]]:
     """Return the initial conversation list from *prompt* xor *messages*.
 
@@ -418,7 +418,7 @@ async def _execute_tool_calls_round(
 @overload
 async def react_loop(
     provider: ToolCallingProvider,
-    prompt: str | None = None,
+    prompt: UserPrompt | None = None,
     tools: Sequence[Tool] = (),
     *,
     messages: Sequence[dict[str, Any]] | None = None,
@@ -449,7 +449,7 @@ async def react_loop(
 @overload
 async def react_loop(
     provider: ToolCallingProvider,
-    prompt: str | None = None,
+    prompt: UserPrompt | None = None,
     tools: Sequence[Tool] = (),
     *,
     messages: Sequence[dict[str, Any]] | None = None,
@@ -480,7 +480,7 @@ async def react_loop(
 @overload
 async def react_loop(
     provider: ToolCallingProvider,
-    prompt: str | None = None,
+    prompt: UserPrompt | None = None,
     tools: Sequence[Tool] = (),
     *,
     messages: Sequence[dict[str, Any]] | None = None,
@@ -511,7 +511,7 @@ async def react_loop(
 @overload
 async def react_loop(
     provider: ToolCallingProvider,
-    prompt: str | None = None,
+    prompt: UserPrompt | None = None,
     tools: Sequence[Tool] = (),
     *,
     messages: Sequence[dict[str, Any]] | None = None,
@@ -541,7 +541,7 @@ async def react_loop(
 
 async def react_loop(
     provider: ToolCallingProvider,
-    prompt: str | None = None,
+    prompt: UserPrompt | None = None,
     tools: Sequence[Tool] = (),
     *,
     messages: Sequence[dict[str, Any]] | None = None,
@@ -871,7 +871,7 @@ async def react_loop(
 
 async def stream_react_loop(
     provider: StreamingProvider,
-    prompt: str | None = None,
+    prompt: UserPrompt | None = None,
     tools: Sequence[Tool] = (),
     *,
     messages: Sequence[dict[str, Any]] | None = None,

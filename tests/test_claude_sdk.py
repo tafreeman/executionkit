@@ -260,6 +260,45 @@ def test_split_messages_tolerates_missing_content() -> None:
     assert prompt == ""
 
 
+def test_split_messages_extracts_text_only_content_array() -> None:
+    system, prompt = _split_messages(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "part one"},
+                    {"type": "text", "text": "part two"},
+                ],
+            }
+        ]
+    )
+    assert system is None
+    assert prompt == "part one\npart two"
+
+
+async def test_complete_and_stream_reject_non_text_media_parts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    patch_query(monkeypatch, assistant("ok"), result())
+    multimodal_messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "https://example.com/a.png"},
+                },
+            ],
+        }
+    ]
+    provider = ClaudeAgentProvider()
+    with pytest.raises(PermanentError, match="image_url"):
+        await provider.complete(multimodal_messages)
+    with pytest.raises(PermanentError, match="image_url"):
+        provider.stream(multimodal_messages)
+
+
 async def test_constructor_system_prompt_precedes_message_system(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

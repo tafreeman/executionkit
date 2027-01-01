@@ -26,9 +26,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   database session. The model never sees the parameter, and `deps` stays out of
   traces, approval requests and checkpoints. A tool that needs it fails before the
   first model call when `deps` is missing.
+- `stream_structured()`, `structured(stream=True)` and `stream_react_loop(schema=...)`
+  send partial results while the model is still writing. The last event holds the
+  validated value. `StreamingPatternResult.structured_stream` yields only these events.
+- Prompts can carry images, audio and documents. Pass a list of strings and
+  `ImagePart`, `AudioPart` or `DocumentPart` wherever a pattern or `Kit` method took a
+  string. `ClaudeAgentProvider` still takes text only and raises `PermanentError` for
+  the rest.
 
 ### Changed
 
+- `structured(stream=True)` now streams. With a provider that cannot stream, it raises
+  `TypeError`; it used to raise `ValueError` for every provider.
 - When a provider reports Anthropic's cache fields, `LLMResponse.input_tokens`
   now includes cache reads and writes. Input budgets count those tokens too, so a
   call with a large cached prompt uses up its budget sooner.

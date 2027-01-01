@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
 from executionkit.engine.convergence import ConvergenceDetector
+from executionkit.engine.messages import assistant_message, user_message
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.patterns._checkpoint import build_refine_checkpoint_state
 from executionkit.patterns.base import (
@@ -23,7 +24,7 @@ from executionkit.types import Evaluator, PatternResult, TokenUsage
 
 if TYPE_CHECKING:
     from executionkit.observability import TraceCallback
-    from executionkit.types import CheckpointCallback
+    from executionkit.types import CheckpointCallback, UserPrompt
 
 _DEFAULT_EVALUATOR_TEMPERATURE: float = 0.1
 """Sampling temperature used by the built-in LLM evaluator closure."""
@@ -217,7 +218,7 @@ def _parse_score(text: str) -> float:
 
 async def refine_loop(
     provider: LLMProvider,
-    prompt: str,
+    prompt: UserPrompt,
     *,
     evaluator: Evaluator | None = None,
     max_eval_chars: int = _DEFAULT_MAX_EVAL_CHARS,
@@ -309,7 +310,8 @@ async def refine_loop(
     )
 
     # Step 1: Generate initial response
-    initial_messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+    initial_user_message = user_message(prompt)
+    initial_messages: list[dict[str, Any]] = [initial_user_message]
     initial_response = await checked_complete(
         provider,
         initial_messages,
@@ -345,16 +347,13 @@ async def refine_loop(
             iterations = iteration
 
             refinement_messages: list[dict[str, Any]] = [
-                {"role": "user", "content": prompt},
-                {"role": "assistant", "content": best_text},
-                {
-                    "role": "user",
-                    "content": (
-                        f"The previous response scored {best_score:.2f} out of 1.0. "
-                        "Please improve it. Focus on quality, completeness, and "
-                        "accuracy. Provide the improved response only."
-                    ),
-                },
+                initial_user_message,
+                assistant_message(best_text),
+                user_message(
+                    f"The previous response scored {best_score:.2f} out of 1.0. "
+                    "Please improve it. Focus on quality, completeness, and "
+                    "accuracy. Provide the improved response only."
+                ),
             ]
 
             refined_response = await checked_complete(

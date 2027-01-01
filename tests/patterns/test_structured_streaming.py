@@ -13,6 +13,7 @@ import pytest
 
 from executionkit import (
     DEFAULT_RETRY,
+    ImagePart,
     Kit,
     MaxIterationsError,
     MockProvider,
@@ -262,6 +263,21 @@ class TestStreamStructured:
             input_tokens=10, output_tokens=5, llm_calls=2
         )
         assert result.cost == TokenUsage(input_tokens=10, output_tokens=5, llm_calls=2)
+
+    async def test_repair_keeps_the_image_from_the_prompt(self) -> None:
+        provider = MockProvider(
+            responses=["not json", '{"city": "Austin", "temp_c": 21}']
+        )
+        image = ImagePart.from_bytes(b"png-bytes", media_type="image/png")
+        result = await stream_structured(
+            provider, ["Read the weather map.", image], schema=_WeatherReport
+        )
+        events = [event async for event in result.structured_stream]
+
+        assert events[-1].value == _WeatherReport(city="Austin", temp_c=21)
+        first, repair = (call.messages for call in provider.calls)
+        assert repair[0] == first[0]
+        assert "image_url" in str(repair[0])
 
     async def test_non_streaming_provider_raises_type_error(self) -> None:
         with pytest.raises(TypeError, match="StreamingProvider"):
