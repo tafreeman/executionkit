@@ -7,7 +7,11 @@ validator-triggered repair, and retry exhaustion.
 
 from __future__ import annotations
 
+import dataclasses
 import enum
+import gc
+import types
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal, NotRequired, Required, TypedDict
@@ -15,6 +19,7 @@ from typing import Annotated, Any, Literal, NotRequired, Required, TypedDict
 import pytest
 
 import executionkit
+from executionkit import _json_schema
 from executionkit._mock import MockProvider
 from executionkit.errors import BudgetExhaustedError
 from executionkit.patterns import _schema as schema_mod
@@ -672,3 +677,214 @@ class TestStructuredValidatorBudgetAndIntegration:
         assert result.value == _User(name="Sam", age=41)
         assert result.metadata["response_format_sent"] is True
         assert result.metadata["schema_name"] == "sync_user"
+
+
+# ---------------------------------------------------------------------------
+# Schema reflection metadata caching
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _CachedMetricRow:
+    name: str
+    value: float
+    tags: list[str] = field(default_factory=list)
+    note: str | None = None
+    computed: str = field(default="auto", init=False)
+
+
+@dataclass
+class _CachedMetricBatch:
+    rows: list[_CachedMetricRow]
+    pinned: tuple[_CachedMetricRow, ...] = ()
+
+
+class _CachedRowTD(TypedDict, total=False):
+    name: Required[str]
+    score: NotRequired[float]
+    address: _Address
+
+
+class _CachedBatchTD(TypedDict):
+    rows: list[_CachedRowTD]
+
+
+class TestStructuredSchemaReflectionCaching:
+    def test_dataclass_multi_row_hydration_reflects_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for cls in (_CachedMetricBatch, _CachedMetricRow):
+            _json_schema._OBJECT_META_CACHE.pop(cls, None)
+
+        hint_calls: list[type[Any]] = []
+        field_calls: list[type[Any]] = []
+        orig_hints = _json_schema._resolve_type_hints
+        orig_fields = dataclasses.fields
+
+        def _spy_hints(cls: type[Any]) -> dict[str, Any]:
+            hint_calls.append(cls)
+            return orig_hints(cls)
+
+        def _spy_fields(class_or_instance: Any) -> tuple[dataclasses.Field[Any], ...]:
+            if isinstance(class_or_instance, type):
+                field_calls.append(class_or_instance)
+            return orig_fields(class_or_instance)
+
+        monkeypatch.setattr(_json_schema, "_resolve_type_hints", _spy_hints)
+        monkeypatch.setattr(dataclasses, "fields", _spy_fields)
+
+        resolved_first = schema_mod.resolve_schema(_CachedMetricBatch, strict=False)
+        resolved_second = schema_mod.resolve_schema(_CachedMetricBatch, strict=False)
+
+        payload = {
+            "rows": [
+                {"name": f"row-{i}", "value": float(i)}
+                if i % 2 == 0
+                else {
+                    "name": f"row-{i}",
+                    "value": float(i),
+                    "tags": ["a"],
+                    "note": "ok",
+                }
+                for i in range(25)
+            ],
+            "pinned": [{"name": "top", "value": 99.5}],
+        }
+
+        hydrated_one, err_one = resolved_first.validate_and_hydrate(payload)
+        hydrated_two, err_two = resolved_second.validate_and_hydrate(payload)
+
+        assert err_one is None
+        assert err_two is None
+        assert isinstance(hydrated_one, _CachedMetricBatch)
+        assert hydrated_one == hydrated_two
+        assert len(hydrated_one.rows) == 25
+        assert hydrated_one.rows[0].tags == []
+        assert hydrated_one.rows[0].tags is not hydrated_one.rows[2].tags
+        assert hydrated_one.rows[0].computed == "auto"
+        assert hydrated_one.pinned == (_CachedMetricRow(name="top", value=99.5),)
+
+        assert hint_calls.count(_CachedMetricBatch) == 1
+        assert hint_calls.count(_CachedMetricRow) == 1
+        assert field_calls.count(_CachedMetricBatch) == 1
+        assert field_calls.count(_CachedMetricRow) == 1
+
+    def test_dataclass_init_false_rejected_as_unexpected_field(self) -> None:
+        resolved = schema_mod.resolve_schema(_CachedMetricRow, strict=False)
+        hydrated, err = resolved.validate_and_hydrate(
+            {"name": "m1", "value": 1.0, "computed": "override"}
+        )
+        assert hydrated is None
+        assert err is not None
+        assert "unexpected field 'computed'" in err
+
+    def test_typeddict_multi_row_hydration_reflects_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for cls in (_CachedBatchTD, _CachedRowTD, _Address):
+            _json_schema._OBJECT_META_CACHE.pop(cls, None)
+
+        hint_calls: list[type[Any]] = []
+        req_calls: list[type[Any]] = []
+        orig_hints = _json_schema._resolve_type_hints
+        orig_req = _json_schema._typeddict_required_keys
+
+        def _spy_hints(cls: type[Any]) -> dict[str, Any]:
+            hint_calls.append(cls)
+            return orig_hints(cls)
+
+        def _spy_req(cls: type[Any], hints: Any) -> frozenset[str]:
+            req_calls.append(cls)
+            return orig_req(cls, hints)
+
+        monkeypatch.setattr(_json_schema, "_resolve_type_hints", _spy_hints)
+        monkeypatch.setattr(_json_schema, "_typeddict_required_keys", _spy_req)
+
+        resolved_first = schema_mod.resolve_schema(_CachedBatchTD, strict=False)
+        resolved_second = schema_mod.resolve_schema(_CachedBatchTD, strict=False)
+
+        payload = {
+            "rows": [
+                {"name": f"td-{i}"}
+                if i % 2 == 0
+                else {
+                    "name": f"td-{i}",
+                    "score": float(i),
+                    "address": {"city": "NYC", "zip_code": "10001"},
+                }
+                for i in range(25)
+            ]
+        }
+
+        hydrated_one, err_one = resolved_first.validate_and_hydrate(payload)
+        hydrated_two, err_two = resolved_second.validate_and_hydrate(payload)
+
+        assert err_one is None
+        assert err_two is None
+        assert hydrated_one == hydrated_two
+        assert len(hydrated_one["rows"]) == 25
+        assert hydrated_one["rows"][1]["address"] == _Address(
+            city="NYC", zip_code="10001"
+        )
+
+        assert hint_calls.count(_CachedBatchTD) == 1
+        assert hint_calls.count(_CachedRowTD) == 1
+        assert hint_calls.count(_Address) == 1
+        assert req_calls.count(_CachedBatchTD) == 1
+        assert req_calls.count(_CachedRowTD) == 1
+
+        missing_val, missing_err = resolved_first.validate_and_hydrate(
+            {"rows": [{"score": 1.0}]}
+        )
+        assert missing_val is None
+        assert missing_err is not None
+        assert "missing required field 'name'" in missing_err
+
+        extra_val, extra_err = resolved_first.validate_and_hydrate(
+            {"rows": [{"name": "ok", "extra": 1}]}
+        )
+        assert extra_val is None
+        assert extra_err is not None
+        assert "unexpected field 'extra'" in extra_err
+
+    def test_cached_metadata_is_immutable_and_dynamic_classes_gc(self) -> None:
+        meta = _json_schema._get_cached_object_meta(_CachedMetricRow)
+        assert isinstance(meta.hints, types.MappingProxyType)
+        assert isinstance(meta.allowed_keys, frozenset)
+        assert isinstance(meta.required_keys, frozenset)
+        assert isinstance(meta.init_fields, tuple)
+        assert "computed" in meta.hints
+        assert "computed" not in meta.allowed_keys
+        with pytest.raises(TypeError):
+            meta.hints["x"] = int  # type: ignore[index]
+
+        def _make_and_resolve() -> weakref.ref[type[Any]]:
+            dynamic_cls = dataclasses.make_dataclass(
+                "_DynamicRow", [("x", int), ("y", str)]
+            )
+            resolved = schema_mod.resolve_schema(dynamic_cls)
+            hydrated, err = resolved.validate_and_hydrate({"x": 1, "y": "a"})
+            assert err is None
+            assert hydrated.x == 1
+            return weakref.ref(dynamic_cls)
+
+        ref = _make_and_resolve()
+        gc.collect()
+        assert ref() is None
+
+    def test_non_weakrefable_type_falls_back_without_caching(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _RejectWeakRefCache:
+            def get(self, key: Any, default: Any = None) -> Any:
+                raise TypeError(f"cannot create weak reference to {key!r}")
+
+            def __setitem__(self, key: Any, value: Any) -> None:
+                raise TypeError(f"cannot create weak reference to {key!r}")
+
+        monkeypatch.setattr(_json_schema, "_OBJECT_META_CACHE", _RejectWeakRefCache())
+
+        resolved = schema_mod.resolve_schema(_CachedMetricRow, strict=False)
+        hydrated, err = resolved.validate_and_hydrate({"name": "fallback", "value": 2})
+        assert err is None
+        assert hydrated == _CachedMetricRow(name="fallback", value=2.0)
