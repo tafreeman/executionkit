@@ -22,7 +22,7 @@ from executionkit.patterns._tool_dispatch import (
     partition_round_tool_calls,
     validate_tool_arguments,
 )
-from executionkit.types import ToolResultEvent
+from executionkit.types import _UNSET_DEPS, RunContext, ToolResultEvent
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -44,6 +44,9 @@ class _SingleToolExecutor(Protocol):
         tool_lookup: dict[str, Tool],
         tool_timeout: float | None,
         max_observation_chars: int,
+        tc_id: str = "",
+        round_num: int = 1,
+        deps: Any = _UNSET_DEPS,
     ) -> str: ...
 
 
@@ -82,11 +85,18 @@ async def execute_sandboxed_tool_call(
         validate_tool_arguments
     ),
     logger_name: str = __name__,
+    tc_id: str = "",
+    round_num: int = 1,
+    deps: Any = _UNSET_DEPS,
 ) -> str:
     """Execute a single tool call within ADR-015 bounds and return the observation.
 
     Handles unknown tools, schema validation failures, timeouts, and exceptions
     gracefully by returning a bounded error description rather than propagating.
+    When the target tool declares a :class:`~executionkit.types.RunContext`
+    parameter and *deps* was supplied, a fresh ``RunContext`` is constructed
+    for this call and injected alongside the validated model arguments without
+    mutating *tc_arguments*.
     """
     tool = tool_lookup.get(tc_name)
     if tool is None:
@@ -96,10 +106,21 @@ async def execute_sandboxed_tool_call(
     if error is not None:
         return format_tool_argument_error(tc_name, error)
 
+    if tool.context_param is not None and deps is not _UNSET_DEPS:
+        run_ctx = RunContext(
+            deps=deps,
+            round_num=round_num,
+            tool_call_id=tc_id,
+            tool_name=tc_name,
+        )
+        call_kwargs: dict[str, Any] = {**tc_arguments, tool.context_param: run_ctx}
+    else:
+        call_kwargs = tc_arguments
+
     timeout = tool_timeout if tool_timeout is not None else tool.timeout
     try:
         raw_result = await asyncio.wait_for(
-            tool.execute(**tc_arguments),
+            tool.execute(**call_kwargs),
             timeout=timeout,
         )
         return _truncate(str(raw_result), max_observation_chars)
@@ -125,6 +146,7 @@ async def execute_tool_calls_round(
     approval_gate: ApprovalGate | None = None,
     execute_call: _SingleToolExecutor | None = None,
     round_num: int = 1,
+    deps: Any = _UNSET_DEPS,
 ) -> list[ToolResultEvent]:
     """Execute one round's tool calls concurrently within ADR-015 bounds.
 
@@ -173,6 +195,9 @@ async def execute_tool_calls_round(
                 tool_lookup=tool_lookup,
                 tool_timeout=policy.tool_timeout,
                 max_observation_chars=policy.max_observation_chars,
+                tc_id=tc.id,
+                round_num=round_num,
+                deps=deps,
             )
         await emit_trace(
             trace,

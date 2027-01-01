@@ -21,6 +21,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   value. `Kit.structured()` runs `structured()` and adds its usage to the kit's total.
 - `stream_react_loop()` streams a tool loop. `StreamingPatternResult.event_stream`
   yields text, tool calls, tool results and round ends.
+- A tool can take a `RunContext` parameter and receive whatever you pass as `deps=`
+  to `react_loop()`, `stream_react_loop()`, `Kit.react()` or `Kit.turn()`, such as a
+  database session. The model never sees the parameter, and `deps` stays out of
+  traces, approval requests and checkpoints. A tool that needs it fails before the
+  first model call when `deps` is missing.
 
 ### Changed
 
