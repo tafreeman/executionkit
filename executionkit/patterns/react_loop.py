@@ -54,6 +54,7 @@ from executionkit.protocols import (
     _provider_supports_tools,
 )
 from executionkit.types import (
+    _UNSET_DEPS,
     PatternResult,
     RoundCompleteEvent,
     StreamEvent,
@@ -333,6 +334,20 @@ def _seed_messages(
     return [user_message(prompt)]
 
 
+def _validate_tool_deps(tools: Sequence[Tool], deps: Any) -> None:
+    """Fail fast if any registered tool requires RunContext but deps was omitted."""
+    if deps is not _UNSET_DEPS:
+        return
+    missing = [tool.name for tool in tools if tool.context_required]
+    if missing:
+        names = ", ".join(repr(name) for name in missing)
+        noun = "Tool" if len(missing) == 1 else "Tools"
+        verb = "requires" if len(missing) == 1 else "require"
+        raise ValueError(
+            f"{noun} {names} {verb} a RunContext, but no 'deps' argument was provided."
+        )
+
+
 def _build_assistant_message(response: Any) -> dict[str, Any]:
     """Build the assistant-role message dict from an LLM response with tool calls."""
     return assistant_tool_calls_message(response.content, response.tool_calls)
@@ -345,6 +360,9 @@ async def _execute_tool_call(
     tool_lookup: dict[str, Tool],
     tool_timeout: float | None,
     max_observation_chars: int,
+    tc_id: str = "",
+    round_num: int = 1,
+    deps: Any = _UNSET_DEPS,
 ) -> str:
     """Execute a single tool call and return the (possibly truncated) result."""
     return await execute_sandboxed_tool_call(
@@ -355,6 +373,9 @@ async def _execute_tool_call(
         max_observation_chars=max_observation_chars,
         validate_args=_validate_tool_args,
         logger_name=__name__,
+        tc_id=tc_id,
+        round_num=round_num,
+        deps=deps,
     )
 
 
@@ -371,6 +392,7 @@ async def _execute_tool_calls_round(
     approval_gate: ApprovalGate | None = None,
     redact_trace_args: bool = True,
     round_num: int = 1,
+    deps: Any = _UNSET_DEPS,
 ) -> list[ToolResultEvent]:
     """Execute one round's tool calls concurrently, appending observations."""
     policy = ToolSandboxPolicy(
@@ -389,6 +411,7 @@ async def _execute_tool_calls_round(
         approval_gate=approval_gate,
         execute_call=_execute_tool_call,
         round_num=round_num,
+        deps=deps,
     )
 
 
@@ -419,6 +442,7 @@ async def react_loop(
     response_format: Mapping[str, Any] | Literal[False] | None = None,
     validator: Callable[[_T], str | None | bool] | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+    deps: Any = ...,
 ) -> PatternResult[_T]: ...
 
 
@@ -449,6 +473,7 @@ async def react_loop(
     response_format: Mapping[str, Any] | Literal[False] | None = None,
     validator: StructuredValidator | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+    deps: Any = ...,
 ) -> PatternResult[StructuredValue]: ...
 
 
@@ -479,6 +504,7 @@ async def react_loop(
     response_format: Mapping[str, Any] | Literal[False] | None = None,
     validator: StructuredValidator,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+    deps: Any = ...,
 ) -> PatternResult[StructuredValue]: ...
 
 
@@ -509,6 +535,7 @@ async def react_loop(
     response_format: Mapping[str, Any] | Literal[False] | None = None,
     validator: None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+    deps: Any = ...,
 ) -> PatternResult[str]: ...
 
 
@@ -538,6 +565,7 @@ async def react_loop(
     response_format: Mapping[str, Any] | Literal[False] | None = None,
     validator: Callable[[Any], str | None | bool] | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+    deps: Any = _UNSET_DEPS,
 ) -> PatternResult[Any]:
     """Execute a think-act-observe tool-calling loop.
 
@@ -628,6 +656,12 @@ async def react_loop(
             in-loop repair.
         max_output_retries: Maximum number of in-loop repair turns when output
             parsing or validation fails (default ``3``; ``0`` disables repair).
+        deps: Optional runtime dependency object injected via a fresh
+            :class:`~executionkit.types.RunContext` into any tool that declares
+            a ``RunContext`` parameter. Omitting *deps* when a registered tool
+            requires ``RunContext`` (no default value) raises :exc:`ValueError`
+            before the first provider call. Never serialized into model schemas,
+            traces, approval requests, or checkpoints.
 
     Returns:
         A :class:`PatternResult` whose ``value`` is the final LLM
@@ -701,6 +735,7 @@ async def react_loop(
     }
     tool_schemas = [tool.to_schema() for tool in tools]
     tool_lookup = _build_tool_lookup(tools)
+    _validate_tool_deps(tools, deps)
     history = _seed_messages(prompt, messages)
     summary_cache: dict[int, str] = {}
     complete_kwargs: dict[str, Any] = {
@@ -809,6 +844,8 @@ async def react_loop(
             trace=trace,
             approval_gate=approval_gate,
             redact_trace_args=redact_trace_args,
+            round_num=round_num,
+            deps=deps,
         )
 
         if on_checkpoint is not None:
@@ -857,6 +894,7 @@ async def stream_react_loop(
     response_format: Mapping[str, Any] | Literal[False] | None = None,
     validator: Callable[[Any], str | None | bool] | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
+    deps: Any = _UNSET_DEPS,
 ) -> StreamingPatternResult:
     """Stream a multi-round think-act-observe tool-calling loop.
 
@@ -927,6 +965,7 @@ async def stream_react_loop(
     }
     tool_schemas = [tool.to_schema() for tool in tools]
     tool_lookup = _build_tool_lookup(tools)
+    _validate_tool_deps(tools, deps)
     history = _seed_messages(prompt, messages)
     summary_cache: dict[int, str] = {}
 
@@ -1096,6 +1135,7 @@ async def stream_react_loop(
                 approval_gate=approval_gate,
                 redact_trace_args=redact_trace_args,
                 round_num=round_num,
+                deps=deps,
             )
             for tool_event in tool_events:
                 yield tool_event
