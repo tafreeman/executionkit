@@ -557,10 +557,20 @@ async def test_stream_retry_config_ignored_with_warning(
 # ---------------------------------------------------------------------------
 
 
-async def test_structured_raises_on_stream_true() -> None:
+async def test_structured_stream_true_requires_streaming_provider() -> None:
+    class _NonStreamingProvider:
+        async def complete(self, messages: Any, **kwargs: Any) -> LLMResponse:
+            return LLMResponse(content='{"x": 1}')
+
+    with pytest.raises(TypeError, match="StreamingProvider"):
+        await structured(_NonStreamingProvider(), "p", stream=True)  # type: ignore[arg-type]
+
     provider = MockProvider(responses=['{"x": 1}'])
-    with pytest.raises(ValueError, match="stream=True is not supported"):
-        await structured(provider, "p", stream=True)
+    result = await structured(provider, "p", stream=True)
+    assert isinstance(result, StreamingPatternResult)
+    events = [ev async for ev in result.structured_stream]
+    assert events[-1].is_final is True
+    assert events[-1].value == {"x": 1}
 
 
 async def test_map_reduce_raises_on_stream_true() -> None:

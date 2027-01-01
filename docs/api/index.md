@@ -20,7 +20,8 @@ when a guide names it as an extension point.
 | `refine_loop` | Generate, score, and revise. | [Patterns](core.md) |
 | `react_loop` | Run a bounded model/tool loop. | [Patterns](core.md) |
 | `stream_react_loop` | Stream a multi-round model/tool loop as typed events or live text deltas. | [Patterns](core.md) |
-| `structured` | Parse, validate, and repair JSON. | [Patterns](core.md) |
+| `stream_structured` | Stream partial structured snapshots and a strictly validated final value. | [Patterns](core.md) |
+| `structured` | Parse, validate, and repair JSON (supports `stream=True`). | [Patterns](core.md) |
 | `pipe` | Pass one pattern result to the next. | [Patterns](core.md) |
 | `map_reduce` | Map across inputs and reduce the results. | [Patterns](core.md) |
 | `consensus_sync` | Synchronous wrapper for `consensus`. | [Patterns](core.md) |
@@ -40,6 +41,7 @@ when a guide names it as an extension point.
 | `ToolCallEvent` | Completed tool call requested by the model in a streaming round. | [Patterns](core.md) |
 | `ToolResultEvent` | Tool observation produced in a streaming round. | [Patterns](core.md) |
 | `RoundCompleteEvent` | End-of-round summary event with finish reason and cumulative cost. | [Patterns](core.md) |
+| `StructuredDeltaEvent` | Partial or strictly validated final structured snapshot emitted during streaming. | [Patterns](core.md) |
 | `StreamEvent` | Union of typed events yielded by `StreamingPatternResult.event_stream`. | [Patterns](core.md) |
 | `TokenUsage` | Input-token, output-token, and call counts. | [Patterns](core.md) |
 | `Tool` | Registered async tool definition. | [Patterns](core.md) |
@@ -82,6 +84,7 @@ when a guide names it as an extension point.
 | `estimate_cost` | Apply caller-supplied token rates. | [Execution helpers](execution.md) |
 | `ConvergenceDetector` | Score-threshold and stalled-progress detector. | [Execution helpers](execution.md) |
 | `extract_json` | Extract a JSON object or array from model text. | [Patterns](core.md) |
+| `parse_partial_json` | Parse incomplete or fenced streaming JSON into a partial dict or list. | [Patterns](core.md) |
 | `validate_score` | Require a finite score in `[0.0, 1.0]`. | [Patterns](core.md) |
 | `checked_complete` | Advanced budgeted/retried completion helper. | [Patterns](core.md) |
 | `checked_stream` | Advanced budgeted/retried streaming helper. | [Patterns](core.md) |

@@ -17,6 +17,7 @@ from executionkit.engine.messages import (
     system_message,
     user_message,
 )
+from executionkit.engine.partial_json import PartialJsonParser, _snapshot_key
 from executionkit.errors import MaxIterationsError, PatternError
 from executionkit.patterns._checkpoint import build_react_checkpoint_state
 from executionkit.patterns._schema import normalize_validation_error, resolve_schema
@@ -58,6 +59,7 @@ from executionkit.types import (
     RoundCompleteEvent,
     StreamEvent,
     StreamingPatternResult,
+    StructuredDeltaEvent,
     TerminationReason,
     TextDeltaEvent,
     TokenUsage,
@@ -886,6 +888,12 @@ async def stream_react_loop(
     redact_trace_args: bool = True,
     on_checkpoint: CheckpointCallback | None = None,
     summarizer: HistorySummarizer | None = None,
+    schema: type[Any] | Mapping[str, Any] | None = None,
+    schema_name: str | None = None,
+    strict: bool = True,
+    response_format: Mapping[str, Any] | Literal[False] | None = None,
+    validator: Callable[[Any], str | None | bool] | None = None,
+    max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
     deps: Any = _UNSET_DEPS,
 ) -> StreamingPatternResult:
     """Stream a multi-round think-act-observe tool-calling loop.
@@ -897,10 +905,17 @@ async def stream_react_loop(
     and yields typed :data:`~executionkit.types.StreamEvent` objects in order
     through ``result.event_stream``.
 
+    When *schema* or *validator* is supplied, ``stream_react_loop()`` also
+    streams deduplicated :class:`~executionkit.types.StructuredDeltaEvent`
+    snapshots as tokens arrive, runs strict schema validation/hydration and
+    *validator* on non-tool rounds before emitting the final event with
+    ``is_final=True``, and runs in-loop repair up to *max_output_retries*.
+
     Backwards-compatible text-only callers may iterate ``result.text_stream``
     to receive live assistant text deltas across all rounds while tool rounds
-    execute underneath.  Single-consumer semantics are enforced between
-    ``text_stream`` and ``event_stream``.
+    execute underneath, or iterate ``result.structured_stream`` for structured
+    snapshots only. Single-consumer semantics are enforced across
+    ``text_stream``, ``structured_stream``, and ``event_stream``.
 
     Mid-stream retries are intentionally unsupported (no ``retry`` parameter),
     because partial streams cannot be safely replayed.
@@ -922,7 +937,15 @@ async def stream_react_loop(
         max_tokens,
         max_history_messages,
         max_tool_calls_per_round,
+        max_output_retries,
     )
+    resolved = resolve_schema(
+        schema,
+        schema_name=schema_name,
+        strict=strict,
+        response_format=response_format,
+    )
+    output_active = schema is not None or validator is not None
 
     tracker = CostTracker()
     metadata: dict[str, Any] = {
@@ -935,6 +958,10 @@ async def stream_react_loop(
         "messages_trimmed": 0,
         "summarized": 0,
         "termination_reason": None,
+        "output_repair_attempts": 0,
+        "schema_name": resolved.schema_name,
+        "response_format_sent": resolved.response_format is not None,
+        "validated": False,
     }
     tool_schemas = [tool.to_schema() for tool in tools]
     tool_lookup = _build_tool_lookup(tools)
@@ -967,6 +994,8 @@ async def stream_react_loop(
             }
             if tool_schemas:
                 stream_kwargs["tools"] = tool_schemas
+            if resolved.response_format is not None:
+                stream_kwargs["response_format"] = resolved.response_format
 
             round_stream = await checked_stream(
                 provider,
@@ -978,30 +1007,117 @@ async def stream_react_loop(
                 response_sink=round_responses,
                 **stream_kwargs,
             )
+            attempt = int(metadata["output_repair_attempts"]) + 1
+            parser = PartialJsonParser() if output_active else None
+            last_snapshot_key: str | None = None
+            chunks: list[str] = []
             try:
                 async for chunk in round_stream.text_stream:
+                    chunks.append(chunk)
                     yield TextDeltaEvent(delta=chunk, round=round_num)
+                    if parser is not None:
+                        snapshot = parser.feed(chunk)
+                        if snapshot is not None:
+                            key = _snapshot_key(snapshot)
+                            if key != last_snapshot_key:
+                                last_snapshot_key = key
+                                yield StructuredDeltaEvent(
+                                    value=snapshot,
+                                    is_final=False,
+                                    attempt=attempt,
+                                    round=round_num,
+                                )
             finally:
                 await _close_stream(round_stream.text_stream)
 
+            streamed_text = "".join(chunks)
             response = (
-                round_responses[-1] if round_responses else LLMResponse(content="")
+                round_responses[-1]
+                if round_responses
+                else LLMResponse(content=streamed_text)
             )
+            latest_text = response.content if response.content else streamed_text
             _note_truncation(response, metadata, "stream_react_loop")
             metadata["rounds"] = round_num
 
             if not response.has_tool_calls:
-                metadata["termination_reason"] = TerminationReason.NATURAL
-                history.append(assistant_message(response.content))
+                if not output_active:
+                    metadata["termination_reason"] = TerminationReason.NATURAL
+                    history.append(assistant_message(latest_text))
+                    metadata["messages"] = tuple(history)
+                    yield RoundCompleteEvent(
+                        round=round_num,
+                        finish_reason=response.finish_reason,
+                        has_tool_calls=False,
+                        cost=tracker.to_usage(),
+                        termination_reason=TerminationReason.NATURAL,
+                    )
+                    return
+
+                hydrated_value: Any = None
+                try:
+                    raw_value = extract_json(latest_text)
+                except ValueError as exc:
+                    validation_error: str | None = f"JSON parse failed: {exc}"
+                else:
+                    with add_usage_on_error(tracker):
+                        hydrated_value, schema_error = resolved.validate_and_hydrate(
+                            raw_value
+                        )
+                        if schema_error is not None:
+                            validation_error = schema_error
+                        else:
+                            validation_error = (
+                                None
+                                if validator is None
+                                else normalize_validation_error(
+                                    validator(hydrated_value)
+                                )
+                            )
+
+                history.append(assistant_message(latest_text))
+                if validation_error is None:
+                    metadata["validated"] = True
+                    metadata["termination_reason"] = TerminationReason.NATURAL
+                    metadata["messages"] = tuple(history)
+                    yield StructuredDeltaEvent(
+                        value=hydrated_value,
+                        is_final=True,
+                        attempt=attempt,
+                        round=round_num,
+                    )
+                    yield RoundCompleteEvent(
+                        round=round_num,
+                        finish_reason=response.finish_reason,
+                        has_tool_calls=False,
+                        cost=tracker.to_usage(),
+                        termination_reason=TerminationReason.NATURAL,
+                    )
+                    return
+
+                repair_attempts = int(metadata["output_repair_attempts"])
+                if repair_attempts >= max_output_retries:
+                    metadata["messages"] = tuple(history)
+                    raise PatternError(
+                        validation_error,
+                        cost=tracker.to_usage(),
+                        metadata=dict(metadata),
+                    )
+
+                if round_num == max_rounds:
+                    break
+
+                metadata["output_repair_attempts"] = repair_attempts + 1
+                history.append(user_message(_output_repair_message(validation_error)))
                 metadata["messages"] = tuple(history)
                 yield RoundCompleteEvent(
                     round=round_num,
                     finish_reason=response.finish_reason,
                     has_tool_calls=False,
                     cost=tracker.to_usage(),
-                    termination_reason=TerminationReason.NATURAL,
+                    termination_reason=None,
                 )
-                return
+                continue
 
             history.append(_build_assistant_message(response))
             for tc in response.tool_calls:

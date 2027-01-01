@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import warnings
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, overload
 
 from executionkit._mock import MockProvider
 from executionkit.approval import (
@@ -20,6 +20,7 @@ from executionkit.compose import PatternStep, pipe
 from executionkit.cost import CostTracker, estimate_cost
 from executionkit.engine.convergence import ConvergenceDetector
 from executionkit.engine.json_extraction import extract_json
+from executionkit.engine.partial_json import parse_partial_json
 from executionkit.engine.rate_bucket import TokenBucket
 from executionkit.engine.retry import DEFAULT_RETRY, RetryConfig
 from executionkit.evals import (
@@ -43,7 +44,7 @@ from executionkit.patterns.consensus import consensus
 from executionkit.patterns.map_reduce import map_reduce
 from executionkit.patterns.react_loop import react_loop, stream_react_loop
 from executionkit.patterns.refine_loop import refine_loop
-from executionkit.patterns.structured import structured
+from executionkit.patterns.structured import stream_structured, structured
 from executionkit.planning import Plan, PlanResult, PlanStep
 from executionkit.provider import (
     BudgetExhaustedError,
@@ -76,6 +77,7 @@ from executionkit.types import (
     RunContext,
     StreamEvent,
     StreamingPatternResult,
+    StructuredDeltaEvent,
     TerminationReason,
     TextDeltaEvent,
     TextPart,
@@ -146,6 +148,7 @@ __all__ = [
     "StreamEvent",
     "StreamingPatternResult",
     "StreamingProvider",
+    "StructuredDeltaEvent",
     "TerminationReason",
     "TextDeltaEvent",
     "TextPart",
@@ -176,6 +179,7 @@ __all__ = [
     "live_provider_from_env",
     "map_reduce",
     "map_reduce_sync",
+    "parse_partial_json",
     "pipe",
     "pipe_sync",
     "react_loop",
@@ -185,6 +189,7 @@ __all__ = [
     "run_conversation_script",
     "run_eval_suite",
     "stream_react_loop",
+    "stream_structured",
     "structured",
     "structured_sync",
     "tool",
@@ -377,23 +382,31 @@ def structured_sync(
     stream: bool = False,
 ) -> PatternResult[Any]:
     """Synchronous wrapper for :func:`structured`."""
-    return _run_sync(
-        structured(
-            provider,
-            prompt,
-            schema=schema,
-            schema_name=schema_name,
-            strict=strict,
-            response_format=response_format,
-            validator=validator,
-            max_retries=max_retries,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            max_cost=max_cost,
-            retry=retry,
-            trace=trace,
-            stream=stream,
+    if stream:
+        raise ValueError(
+            "stream=True is not supported for structured_sync; "
+            "use async structured(..., stream=True) or stream_structured()."
         )
+    return cast(
+        "PatternResult[Any]",
+        _run_sync(
+            structured(
+                provider,
+                prompt,
+                schema=schema,
+                schema_name=schema_name,
+                strict=strict,
+                response_format=response_format,
+                validator=validator,
+                max_retries=max_retries,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                max_cost=max_cost,
+                retry=retry,
+                trace=trace,
+                stream=False,
+            )
+        ),
     )
 
 

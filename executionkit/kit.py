@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, overload
 
 from executionkit._constants import DEFAULT_MAX_TOKENS
@@ -14,7 +15,7 @@ from executionkit.patterns.consensus import consensus
 from executionkit.patterns.map_reduce import map_reduce
 from executionkit.patterns.react_loop import react_loop, stream_react_loop
 from executionkit.patterns.refine_loop import refine_loop
-from executionkit.patterns.structured import structured
+from executionkit.patterns.structured import stream_structured, structured
 from executionkit.provider import (
     LLMProvider,
     StreamingProvider,
@@ -321,11 +322,26 @@ class Kit:
         self,
         prompt: UserPrompt,
         *,
+        schema: type[Any] | Mapping[str, Any] | None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: Callable[[Any], str | None | bool] | None = None,
+        stream: Literal[True],
+        **kwargs: Any,
+    ) -> StreamingPatternResult: ...
+
+    @overload
+    async def structured(
+        self,
+        prompt: UserPrompt,
+        *,
         schema: type[_T],
         schema_name: str | None = None,
         strict: bool = True,
         response_format: Mapping[str, Any] | Literal[False] | None = None,
         validator: Callable[[_T], str | None | bool] | None = None,
+        stream: Literal[False] = False,
         **kwargs: Any,
     ) -> PatternResult[_T]: ...
 
@@ -339,15 +355,121 @@ class Kit:
         strict: bool = True,
         response_format: Mapping[str, Any] | Literal[False] | None = None,
         validator: StructuredValidator | None = None,
+        stream: Literal[False] = False,
         **kwargs: Any,
     ) -> PatternResult[StructuredValue]: ...
 
-    async def structured(self, prompt: UserPrompt, **kwargs: Any) -> PatternResult[Any]:
+    @overload
+    async def structured(
+        self,
+        prompt: UserPrompt,
+        *,
+        schema: type[Any] | Mapping[str, Any] | None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: Callable[[Any], str | None | bool] | None = None,
+        stream: bool,
+        **kwargs: Any,
+    ) -> PatternResult[Any] | StreamingPatternResult: ...
+
+    async def structured(
+        self, prompt: UserPrompt, **kwargs: Any
+    ) -> PatternResult[Any] | StreamingPatternResult:
         """Run the :func:`~executionkit.patterns.structured.structured` pattern.
 
         All keyword arguments are forwarded unchanged to :func:`structured`.
+        When ``stream=True``, delegates to :meth:`stream_structured` and folds
+        usage into :attr:`usage` as attempts complete.
         """
+        if kwargs.get("stream"):
+            stream_kwargs = dict(kwargs)
+            stream_kwargs.pop("stream", None)
+            if stream_kwargs.pop("retry", None) is not None:
+                logging.getLogger(__name__).warning(
+                    "retry is not supported for streaming and will be ignored "
+                    "(a partial stream cannot be replayed)."
+                )
+            return await self.stream_structured(prompt, **stream_kwargs)
         return await self._run_tracked(structured(self.provider, prompt, **kwargs))
+
+    def _fold_event_stream(
+        self, result: StreamingPatternResult
+    ) -> StreamingPatternResult:
+        """Wrap *result*'s event stream so usage deltas fold into ``self.usage``."""
+        inner = result.event_stream
+        usage_source = result._usage_source
+        recorded = TokenUsage()
+
+        def _flush_usage() -> None:
+            nonlocal recorded
+            current = usage_source()
+            delta = current - recorded
+            if delta != TokenUsage():
+                self._record(delta)
+                recorded = current
+
+        async def _folded_events() -> AsyncIterator[StreamEvent]:
+            try:
+                async for event in inner:
+                    _flush_usage()
+                    yield event
+            finally:
+                await _close_stream(inner)
+                _flush_usage()
+
+        return StreamingPatternResult(
+            event_stream=_folded_events(),
+            metadata=result.metadata,
+            _usage_source=usage_source,
+        )
+
+    async def stream_structured(
+        self,
+        prompt: UserPrompt,
+        *,
+        schema: type[Any] | Mapping[str, Any] | None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: Callable[[Any], str | None | bool] | None = None,
+        max_retries: int = 3,
+        temperature: float | None = 0.0,
+        max_tokens: int | None = 4096,
+        max_cost: TokenUsage | None = None,
+        trace: TraceCallback | None = None,
+    ) -> StreamingPatternResult:
+        """Stream partial structured snapshots and a strictly validated final value.
+
+        Delegates to :func:`~executionkit.patterns.structured.stream_structured`
+        and folds cumulative token usage (including any repair rounds) into this
+        Kit's :attr:`usage`. The provider must satisfy
+        :class:`~executionkit.provider.StreamingProvider`; a :exc:`TypeError` is
+        raised otherwise.
+        """
+        provider = self.provider
+        if not isinstance(provider, StreamingProvider):
+            msg = (
+                f"stream_structured() requires a StreamingProvider; "
+                f"{type(provider).__name__} does not implement stream()."
+            )
+            raise TypeError(msg)
+        await self._acquire_rate_limit()
+        result = await stream_structured(
+            provider,
+            prompt,
+            schema=schema,
+            schema_name=schema_name,
+            strict=strict,
+            response_format=response_format,
+            validator=validator,
+            max_retries=max_retries,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_cost=max_cost,
+            trace=trace,
+        )
+        return self._fold_event_stream(result)
 
     async def map_reduce(
         self, inputs: Sequence[str], **kwargs: Any
@@ -408,17 +530,28 @@ class Kit:
         max_tokens: int | None = DEFAULT_MAX_TOKENS,
         max_cost: TokenUsage | None = None,
         trace: TraceCallback | None = None,
+        schema: type[Any] | Mapping[str, Any] | None = None,
+        schema_name: str | None = None,
+        strict: bool = True,
+        response_format: Mapping[str, Any] | Literal[False] | None = None,
+        validator: Callable[[Any], str | None | bool] | None = None,
+        max_output_retries: int = 3,
         **kwargs: Any,
     ) -> StreamingPatternResult:
-        """Stream a multi-round ReAct loop for *prompt* with live tool events.
+        """Stream a multi-round ReAct loop with live tool and structured events.
 
         Streams incremental text deltas on every model round, reassembles and
         executes requested tools across rounds (honouring validation,
         sandboxing, approval gates, history trimming, summarization, and
         checkpointing), and emits typed :data:`~executionkit.types.StreamEvent`
-        instances through ``result.event_stream``.  Existing text-only callers
-        can continue iterating ``result.text_stream`` to receive live text
-        deltas across all rounds.
+        instances through ``result.event_stream``. When *schema* or *validator*
+        is supplied, streams partial and final
+        :class:`~executionkit.types.StructuredDeltaEvent` snapshots on non-tool
+        rounds with in-loop repair up to *max_output_retries*.
+
+        Existing text-only callers can continue iterating ``result.text_stream``
+        to receive live text deltas across all rounds, or iterate
+        ``result.structured_stream`` for structured snapshots only.
 
         The provider must satisfy :class:`~executionkit.provider.StreamingProvider`;
         when *tools* is non-empty it must also satisfy
@@ -453,34 +586,15 @@ class Kit:
             max_tokens=max_tokens,
             max_cost=max_cost,
             trace=trace,
+            schema=schema,
+            schema_name=schema_name,
+            strict=strict,
+            response_format=response_format,
+            validator=validator,
+            max_output_retries=max_output_retries,
             **kwargs,
         )
-        inner = result.event_stream
-        usage_source = result._usage_source
-        recorded = TokenUsage()
-
-        def _flush_usage() -> None:
-            nonlocal recorded
-            current = usage_source()
-            delta = current - recorded
-            if delta.input_tokens or delta.output_tokens or delta.llm_calls:
-                self._record(delta)
-                recorded = current
-
-        async def _folded_events() -> AsyncIterator[StreamEvent]:
-            try:
-                async for event in inner:
-                    _flush_usage()
-                    yield event
-            finally:
-                await _close_stream(inner)
-                _flush_usage()
-
-        return StreamingPatternResult(
-            event_stream=_folded_events(),
-            metadata=result.metadata,
-            _usage_source=usage_source,
-        )
+        return self._fold_event_stream(result)
 
     async def _stream_single(
         self,
