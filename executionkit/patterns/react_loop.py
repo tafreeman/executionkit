@@ -17,7 +17,7 @@ from executionkit.engine.messages import (
     system_message,
     user_message,
 )
-from executionkit.engine.partial_json import PartialJsonParser, _snapshot_key
+from executionkit.engine.partial_json import PartialJsonParser
 from executionkit.errors import MaxIterationsError, PatternError
 from executionkit.patterns._checkpoint import build_react_checkpoint_state
 from executionkit.patterns._schema import normalize_validation_error, resolve_schema
@@ -1009,7 +1009,7 @@ async def stream_react_loop(
             )
             attempt = int(metadata["output_repair_attempts"]) + 1
             parser = PartialJsonParser() if output_active else None
-            last_snapshot_key: str | None = None
+            last_revision = 0
             chunks: list[str] = []
             try:
                 async for chunk in round_stream.text_stream:
@@ -1018,9 +1018,9 @@ async def stream_react_loop(
                     if parser is not None:
                         snapshot = parser.feed(chunk)
                         if snapshot is not None:
-                            key = _snapshot_key(snapshot)
-                            if key != last_snapshot_key:
-                                last_snapshot_key = key
+                            revision = parser.revision
+                            if revision != last_revision:
+                                last_revision = revision
                                 yield StructuredDeltaEvent(
                                     value=snapshot,
                                     is_final=False,

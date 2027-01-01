@@ -299,6 +299,72 @@ class TestStreamStructured:
         with pytest.raises(ValueError, match="structured_sync"):
             structured_sync(MockProvider(responses=['{"a": 1}']), "p", stream=True)
 
+    async def test_stream_structured_avoids_snapshot_key_and_json_dumps_in_chunk_loop(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        import executionkit.engine.partial_json as pj
+
+        def _forbid(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("must not serialize snapshots during streaming")
+
+        monkeypatch.setattr(pj, "_snapshot_key", _forbid)
+        monkeypatch.setattr(json, "dumps", _forbid)
+
+        provider = MockProvider(
+            responses=['{"city": "Austin", "temp_c": 21, "ok": true}']
+        )
+        result = await stream_structured(provider, "Weather?")
+        partials: list[Any] = []
+        async for ev in result.structured_stream:
+            if not ev.is_final:
+                # Mutate earlier yielded snapshot in-place to verify isolation
+                if isinstance(ev.value, dict):
+                    ev.value["mutated"] = True
+                partials.append(ev.value)
+            else:
+                assert ev.value == {"city": "Austin", "temp_c": 21, "ok": True}
+
+        assert len(partials) >= 3
+        # Ensure mutation of earlier snapshots never leaked into the final partial
+        last_partial = dict(partials[-1])
+        last_partial.pop("mutated", None)
+        assert last_partial == {"city": "Austin", "temp_c": 21, "ok": True}
+
+    async def test_stream_react_loop_avoids_snapshot_key_and_deduplicates_int_vs_bool(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        import executionkit.engine.partial_json as pj
+
+        def _forbid(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("must not serialize snapshots during streaming")
+
+        monkeypatch.setattr(pj, "_snapshot_key", _forbid)
+        monkeypatch.setattr(json, "dumps", _forbid)
+
+        # Duplicate key transitioning 1 -> true exercises int vs bool deduplication
+        provider = MockProvider(responses=['{"a": 1, "a": true}'])
+        result = await stream_react_loop(
+            provider,
+            "Return json",
+            schema={"type": "object", "properties": {"a": {"type": "boolean"}}},
+        )
+        events = [ev async for ev in result.structured_stream]
+        partials = [ev.value for ev in events if not ev.is_final]
+        assert any(
+            isinstance(v, dict) and type(v.get("a")) is int and v["a"] == 1
+            for v in partials
+        )
+        assert any(
+            isinstance(v, dict) and type(v.get("a")) is bool and v["a"] is True
+            for v in partials
+        )
+        assert events[-1].is_final is True
+        assert events[-1].value == {"a": True}
+
 
 # ---------------------------------------------------------------------------
 # Kit.stream_structured & Kit.structured(stream=True)
