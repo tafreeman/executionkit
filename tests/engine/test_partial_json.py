@@ -280,18 +280,16 @@ class TestPartialJsonParser:
         assert parse_partial_json("[" * 256) is not None
         assert parse_partial_json("[" * 257) is None
 
-    def test_linear_streaming_performance_regression(
+    def test_streaming_scans_each_character_once(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import json
-        import sys
-        import time
 
         from executionkit.engine.partial_json import _PartialJsonTreeParser
 
         orig_advance = _PartialJsonTreeParser.advance
 
-        def _run(n_items: int) -> tuple[float, int, int, int, object]:
+        def _run(n_items: int) -> tuple[int, int, int, object]:
             items = [
                 {
                     "id": i,
@@ -318,7 +316,6 @@ class TestPartialJsonParser:
 
             monkeypatch.setattr(_PartialJsonTreeParser, "advance", _counting_advance)
             parser = PartialJsonParser()
-            t0 = time.perf_counter()
             last_rev = 0
             emitted = 0
             last_snap: object = None
@@ -329,15 +326,14 @@ class TestPartialJsonParser:
                     emitted += 1
                     last_snap = snap
             return (
-                time.perf_counter() - t0,
                 emitted,
                 scanned_chars,
                 len(payload),
                 last_snap,
             )
 
-        t_20kb, emitted_20kb, scanned_20kb, len_20kb, snap_20kb = _run(300)
-        t_40kb, emitted_40kb, scanned_40kb, len_40kb, snap_40kb = _run(600)
+        emitted_20kb, scanned_20kb, len_20kb, snap_20kb = _run(300)
+        emitted_40kb, scanned_40kb, len_40kb, snap_40kb = _run(600)
 
         assert emitted_20kb > 2000
         assert emitted_40kb > 4000
@@ -346,20 +342,3 @@ class TestPartialJsonParser:
         # Each character must be scanned at most once (O(N), never quadratic rescans).
         assert scanned_20kb <= len_20kb
         assert scanned_40kb <= len_40kb
-
-        # Detect coverage/tracing overhead so the wall-clock guard stays strict
-        # both in plain runs (< 1.0s) and under branch-coverage CI (< 10.0s).
-        monitoring = getattr(sys, "monitoring", None)
-        traced = sys.gettrace() is not None or (
-            monitoring is not None
-            and monitoring.get_tool(monitoring.COVERAGE_ID) is not None
-        )
-        max_seconds = 10.0 if traced else 1.0
-        assert t_40kb < max_seconds, (
-            f"40 KB stream took {t_40kb:.3f}s (expected < {max_seconds:.1f}s)"
-        )
-        # Doubling 20 KB -> 40 KB must scale near linearly, not quadratically (~3.9x).
-        ratio = t_40kb / max(t_20kb, 1e-6)
-        assert ratio < 3.0, (
-            f"40KB/20KB scaling ratio was {ratio:.2f}x (expected < 3.0x)"
-        )

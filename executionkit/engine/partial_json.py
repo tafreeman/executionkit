@@ -759,7 +759,11 @@ class PartialJsonParser:
         return None
 
     def feed(self, delta: str) -> dict[str, Any] | list[Any] | None:
-        """Append *delta* and return the latest parsed partial snapshot, or ``None``."""
+        """Append *delta* and return the latest parsed partial snapshot, or ``None``.
+
+        Snapshots share the nested values that are already complete, so treat each
+        one as read-only and copy it before changing it.
+        """
         chunk_start = self._total_len
         if delta:
             self._chunks.append(delta)
