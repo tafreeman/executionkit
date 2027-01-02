@@ -29,10 +29,10 @@ from typing import (
 from executionkit._json_schema import (
     _dataclass_to_json_schema,
     _extract_annotated,
+    _get_cached_object_meta,
     _is_dataclass_type,
-    _resolve_type_hints,
+    _ObjectMeta,
     _SchemaCompilerOptions,
-    _typeddict_required_keys,
     _typeddict_to_json_schema,
 )
 from executionkit.patterns._tool_dispatch import (
@@ -56,6 +56,7 @@ def _structured_schema_options(strict: bool) -> _SchemaCompilerOptions:
         allow_mapping=False,
         allow_any_items=False,
         emit_defaults=False,
+        cache_object_meta=True,
         error_context="structured schema",
         supported_types_summary=_STRUCTURED_SUPPORTED_TYPES,
     )
@@ -97,7 +98,12 @@ def _is_pydantic_v2_model(obj: Any) -> bool:
     )
 
 
-def type_to_json_schema(cls: type[Any], *, strict: bool = True) -> dict[str, Any]:
+def type_to_json_schema(
+    cls: type[Any],
+    *,
+    strict: bool = True,
+    object_meta: dict[type[Any], _ObjectMeta] | None = None,
+) -> dict[str, Any]:
     """Convert a ``dataclass`` or ``TypedDict`` type to a JSON Schema dict.
 
     Raises:
@@ -107,9 +113,13 @@ def type_to_json_schema(cls: type[Any], *, strict: bool = True) -> dict[str, Any
     """
     options = _structured_schema_options(strict)
     if _is_dataclass_type(cls):
-        return _dataclass_to_json_schema(cls, seen=frozenset(), options=options)
+        return _dataclass_to_json_schema(
+            cls, seen=frozenset(), options=options, object_meta=object_meta
+        )
     if is_typeddict(cls):
-        return _typeddict_to_json_schema(cls, seen=frozenset(), options=options)
+        return _typeddict_to_json_schema(
+            cls, seen=frozenset(), options=options, object_meta=object_meta
+        )
     raise TypeError(f"Expected a dataclass or TypedDict type, got {cls!r}.")
 
 
@@ -124,6 +134,8 @@ def _validate_and_hydrate_value(
     value: Any,
     tp: Any,
     path: str,
+    *,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
 ) -> tuple[Any, str | None]:
     """Validate *value* against Python annotation *tp* and return hydrated value."""
     tp, _ = _extract_annotated(tp, collect_descriptions=False)
@@ -167,10 +179,10 @@ def _validate_and_hydrate_value(
         return None, f"{path}: value {value!r} is not one of {allowed!r}"
 
     if _is_dataclass_type(tp):
-        return _hydrate_dataclass(value, tp, path)
+        return _hydrate_dataclass(value, tp, path, object_meta=object_meta)
 
     if is_typeddict(tp):
-        return _hydrate_typeddict(value, tp, path)
+        return _hydrate_typeddict(value, tp, path, object_meta=object_meta)
 
     origin = get_origin(tp)
     args = get_args(tp)
@@ -184,7 +196,9 @@ def _validate_and_hydrate_value(
     if origin in (Union, types.UnionType):
         errors: list[str] = []
         for arm in args:
-            hydrated, err = _validate_and_hydrate_value(value, arm, path)
+            hydrated, err = _validate_and_hydrate_value(
+                value, arm, path, object_meta=object_meta
+            )
             if err is None:
                 return hydrated, None
             errors.append(err)
@@ -198,7 +212,7 @@ def _validate_and_hydrate_value(
         hydrated_items: list[Any] = []
         for idx, item in enumerate(value):
             hydrated_item, err = _validate_and_hydrate_value(
-                item, elem_type, f"{path}[{idx}]"
+                item, elem_type, f"{path}[{idx}]", object_meta=object_meta
             )
             if err is not None:
                 return None, err
@@ -212,7 +226,7 @@ def _validate_and_hydrate_value(
         hydrated_tuple: list[Any] = []
         for idx, item in enumerate(value):
             hydrated_item, err = _validate_and_hydrate_value(
-                item, elem_type, f"{path}[{idx}]"
+                item, elem_type, f"{path}[{idx}]", object_meta=object_meta
             )
             if err is not None:
                 return None, err
@@ -226,6 +240,8 @@ def _hydrate_dataclass(
     value: Any,
     cls: type[Any],
     path: str,
+    *,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
 ) -> tuple[Any, str | None]:
     """Validate a JSON object and construct a ``dataclass`` instance."""
     if not isinstance(value, dict):
@@ -235,9 +251,11 @@ def _hydrate_dataclass(
             f"got {type(value).__name__}",
         )
 
-    hints = _resolve_type_hints(cls)
-    init_fields = [f for f in dataclasses.fields(cls) if f.init]
-    field_names = {f.name for f in init_fields}
+    meta = (
+        object_meta.get(cls) if object_meta is not None else None
+    ) or _get_cached_object_meta(cls)
+    hints = meta.hints
+    field_names = meta.allowed_keys
 
     for key in value:
         if key not in field_names:
@@ -248,13 +266,9 @@ def _hydrate_dataclass(
             )
 
     kwargs: dict[str, Any] = {}
-    for dc_field in init_fields:
+    for dc_field in meta.init_fields:
         if dc_field.name not in value:
-            has_default = (
-                dc_field.default is not dataclasses.MISSING
-                or dc_field.default_factory is not dataclasses.MISSING
-            )
-            if has_default:
+            if dc_field.has_default:
                 continue
             return (
                 None,
@@ -262,7 +276,10 @@ def _hydrate_dataclass(
             )
         field_path = f"{path}.{dc_field.name}" if path != "$" else dc_field.name
         hydrated, err = _validate_and_hydrate_value(
-            value[dc_field.name], hints[dc_field.name], field_path
+            value[dc_field.name],
+            hints[dc_field.name],
+            field_path,
+            object_meta=object_meta,
         )
         if err is not None:
             return None, err
@@ -278,6 +295,8 @@ def _hydrate_typeddict(
     value: Any,
     cls: type[Any],
     path: str,
+    *,
+    object_meta: Mapping[type[Any], _ObjectMeta] | None = None,
 ) -> tuple[Any, str | None]:
     """Validate a JSON object against a ``TypedDict`` definition."""
     if not isinstance(value, dict):
@@ -287,25 +306,30 @@ def _hydrate_typeddict(
             f"got {type(value).__name__}",
         )
 
-    hints = _resolve_type_hints(cls)
-    required_keys = _typeddict_required_keys(cls, hints)
+    meta = (
+        object_meta.get(cls) if object_meta is not None else None
+    ) or _get_cached_object_meta(cls)
+    hints = meta.hints
+    allowed_keys = meta.allowed_keys
 
     for key in value:
-        if key not in hints:
+        if key not in allowed_keys:
             return (
                 None,
                 f"{path}: unexpected field {key!r} for {cls.__name__} "
                 "(additionalProperties is false)",
             )
 
-    for key in required_keys:
+    for key in meta.required_keys:
         if key not in value:
             return None, f"{path}: missing required field {key!r} for {cls.__name__}"
 
     hydrated_dict: dict[str, Any] = {}
     for key, raw_item in value.items():
         field_path = f"{path}.{key}" if path != "$" else key
-        hydrated, err = _validate_and_hydrate_value(raw_item, hints[key], field_path)
+        hydrated, err = _validate_and_hydrate_value(
+            raw_item, hints[key], field_path, object_meta=object_meta
+        )
         if err is not None:
             return None, err
         hydrated_dict[key] = hydrated
@@ -473,21 +497,35 @@ def resolve_schema(
 
     elif _is_dataclass_type(schema):
         dc_cls: type[Any] = schema
-        json_schema = type_to_json_schema(dc_cls, strict=strict)
+        object_meta: dict[type[Any], _ObjectMeta] = {}
+        json_schema = type_to_json_schema(
+            dc_cls, strict=strict, object_meta=object_meta
+        )
+        frozen_object_meta: Mapping[type[Any], _ObjectMeta] = types.MappingProxyType(
+            object_meta
+        )
         default_name = dc_cls.__name__
 
         def _hydrate_dc(value: StructuredValue) -> tuple[Any, str | None]:
-            return _hydrate_dataclass(value, dc_cls, "$")
+            return _hydrate_dataclass(
+                value, dc_cls, "$", object_meta=frozen_object_meta
+            )
 
         hydrator = _hydrate_dc
 
     elif isinstance(schema, type) and is_typeddict(schema):
         td_cls: type[Any] = schema
-        json_schema = type_to_json_schema(td_cls, strict=strict)
+        object_meta = {}
+        json_schema = type_to_json_schema(
+            td_cls, strict=strict, object_meta=object_meta
+        )
+        frozen_object_meta = types.MappingProxyType(object_meta)
         default_name = td_cls.__name__
 
         def _hydrate_td(value: StructuredValue) -> tuple[Any, str | None]:
-            return _hydrate_typeddict(value, td_cls, "$")
+            return _hydrate_typeddict(
+                value, td_cls, "$", object_meta=frozen_object_meta
+            )
 
         hydrator = _hydrate_td
 
