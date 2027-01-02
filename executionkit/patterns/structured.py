@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 from executionkit.cost import CostTracker
 from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.messages import assistant_message, user_message
-from executionkit.engine.partial_json import PartialJsonParser, _snapshot_key
+from executionkit.engine.partial_json import PartialJsonParser
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.errors import PatternError
 from executionkit.patterns._schema import (
@@ -188,7 +188,7 @@ async def stream_structured(
             )
 
             parser = PartialJsonParser()
-            last_snapshot_key: str | None = None
+            last_revision = 0
             chunks: list[str] = []
             try:
                 async for chunk in round_stream.text_stream:
@@ -196,9 +196,9 @@ async def stream_structured(
                     yield TextDeltaEvent(delta=chunk, round=attempt)
                     snapshot = parser.feed(chunk)
                     if snapshot is not None:
-                        key = _snapshot_key(snapshot)
-                        if key != last_snapshot_key:
-                            last_snapshot_key = key
+                        revision = parser.revision
+                        if revision != last_revision:
+                            last_revision = revision
                             yield StructuredDeltaEvent(
                                 value=snapshot,
                                 is_final=False,

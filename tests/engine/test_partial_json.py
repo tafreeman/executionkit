@@ -141,3 +141,204 @@ class TestPartialJsonParser:
     def test_snapshot_key_distinguishes_int_and_bool(self) -> None:
         assert _snapshot_key({"a": 1}) != _snapshot_key({"a": True})
         assert _snapshot_key({"a": 0}) != _snapshot_key({"a": False})
+
+    def test_revision_increments_only_on_visible_changes(self) -> None:
+        parser = PartialJsonParser()
+        assert parser.revision == 0
+
+        # Non-JSON preamble does not advance revision
+        assert parser.feed("Thinking... ") is None
+        assert parser.revision == 0
+
+        # Opening container advances revision
+        assert parser.feed("{") == {}
+        assert parser.revision == 1
+
+        # Whitespace, incomplete key, colon do not change visible snapshot
+        for noop in (" ", '"ke', 'y"', ":", " "):
+            assert parser.feed(noop) == {}
+            assert parser.revision == 1
+
+        # Value string opening and characters advance revision
+        assert parser.feed('"') == {"key": ""}
+        assert parser.revision == 2
+        assert parser.feed("hi") == {"key": "hi"}
+        assert parser.revision == 3
+
+        # Truncated escapes do not advance revision until complete
+        assert parser.feed("\\") == {"key": "hi"}
+        assert parser.revision == 3
+        assert parser.feed("u00") == {"key": "hi"}
+        assert parser.revision == 3
+        assert parser.feed("41") == {"key": "hiA"}
+        assert parser.revision == 4
+
+        # Closing quote, comma, next incomplete key/literal do not advance revision
+        for noop in ('"', ",", ' "flag":', " t", "r", "u"):
+            assert parser.feed(noop) == {"key": "hiA"}
+            assert parser.revision == 4
+
+        # Completing literal advances revision
+        assert parser.feed("e") == {"key": "hiA", "flag": True}
+        assert parser.revision == 5
+
+        # Partial number decimal/exponent suffix does not advance revision
+        assert parser.feed(', "n": 12') == {"key": "hiA", "flag": True, "n": 12}
+        assert parser.revision == 6
+        assert parser.feed(".") == {"key": "hiA", "flag": True, "n": 12}
+        assert parser.revision == 6
+        assert parser.feed("5") == {"key": "hiA", "flag": True, "n": 12.5}
+        assert parser.revision == 7
+
+        # Closing container and trailing prose do not advance revision
+        assert parser.feed("}") == {"key": "hiA", "flag": True, "n": 12.5}
+        assert parser.revision == 7
+        assert parser.feed(" done!") == {"key": "hiA", "flag": True, "n": 12.5}
+        assert parser.revision == 7
+
+        parser.reset()
+        assert parser.revision == 0
+
+    def test_revision_distinguishes_int_bool_and_float(self) -> None:
+        parser = PartialJsonParser()
+        assert parser.feed('{"a": 1') == {"a": 1}
+        rev1 = parser.revision
+        assert parser.feed(', "a": true') == {"a": True}
+        assert parser.revision > rev1
+
+        parser2 = PartialJsonParser()
+        assert parser2.feed('{"a": 0') == {"a": 0}
+        rev2 = parser2.revision
+        assert parser2.feed(', "a": false') == {"a": False}
+        assert parser2.revision > rev2
+
+        parser3 = PartialJsonParser()
+        assert parser3.feed('{"a": 1') == {"a": 1}
+        rev3 = parser3.revision
+        assert parser3.feed(', "a": 1.0') == {"a": 1.0}
+        assert parser3.revision > rev3
+
+    def test_snapshot_isolation_against_caller_mutation(self) -> None:
+        parser = PartialJsonParser()
+        snap1 = parser.feed('{"items": [{"name": "a"')
+        assert isinstance(snap1, dict)
+        assert snap1 == {"items": [{"name": "a"}]}
+
+        # Mutate root, active list, and active leaf dict in-place
+        snap1["injected"] = True
+        snap1["items"].append({"corrupted": 1})
+        snap1["items"][0]["name"] = "MUTATED"
+
+        snap2 = parser.feed(', "score": 10}, {"name": "b"}]}')
+        assert snap2 == {"items": [{"name": "a", "score": 10}, {"name": "b"}]}
+
+        # Mutating the completed snapshot also does not corrupt internal root
+        assert isinstance(snap2, dict)
+        snap2["extra"] = "bad"
+        snap3 = parser.feed(" trailing prose")
+        assert snap3 == {"items": [{"name": "a", "score": 10}, {"name": "b"}]}
+
+    @pytest.mark.parametrize("size", [1, 2, 5])
+    def test_surrogate_pairs_escaped_keys_and_split_closing_fence(
+        self, size: int
+    ) -> None:
+        payloads = [
+            '{"emoji": "\\uD83D\\uDE00", "k\\"1": "a\\\\b\\t\\n"}',
+            '```json\n{"a": "hi```',
+            'See [1].\n```json\n{"a": 1, "b": [true, false, null, -0.5, 1e2]}\n```',
+        ]
+        for text in payloads:
+            parser = PartialJsonParser()
+            last_key: str | None = None
+            last_rev = 0
+            for end in range(size, len(text) + size, size):
+                snap = parser.feed(text[end - size : end])
+                expected = parse_partial_json(text[:end])
+                assert snap == expected
+                if snap is not None:
+                    key = _snapshot_key(snap)
+                    if key != last_key:
+                        assert parser.revision > last_rev
+                        last_key = key
+                        last_rev = parser.revision
+                    else:
+                        assert parser.revision == last_rev
+
+    def test_invalid_escapes_control_chars_numbers_and_depth_boundary(self) -> None:
+        for bad in (
+            '{"a": "bad\\x"}',
+            '{"a": "raw\nnewline"}',
+            '{"a": 01}',
+            '{"a": +1}',
+            '{"a": 1., "b": 2}',
+            "{,}",
+            "[,]",
+        ):
+            assert parse_partial_json(bad) is None
+
+        # Exact nesting depth boundary: 256 succeeds, 257 fails safely
+        assert parse_partial_json("[" * 256) is not None
+        assert parse_partial_json("[" * 257) is None
+
+    def test_streaming_scans_each_character_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from executionkit.engine.partial_json import _PartialJsonTreeParser
+
+        orig_advance = _PartialJsonTreeParser.advance
+
+        def _run(n_items: int) -> tuple[int, int, int, object]:
+            items = [
+                {
+                    "id": i,
+                    "name": f"item_{i:04d}",
+                    "active": i % 2 == 0,
+                    "score": round(i * 1.25, 2),
+                }
+                for i in range(n_items)
+            ]
+            payload = json.dumps({"items": items})
+            chunks = [payload[i : i + 4] for i in range(0, len(payload), 4)]
+            scanned_chars = 0
+
+            def _counting_advance(
+                self_tree: _PartialJsonTreeParser,
+                chunk: str,
+                start: int = 0,
+                end: int | None = None,
+            ) -> bool:
+                nonlocal scanned_chars
+                stop = len(chunk) if end is None else end
+                scanned_chars += max(0, stop - start)
+                return orig_advance(self_tree, chunk, start, end)
+
+            monkeypatch.setattr(_PartialJsonTreeParser, "advance", _counting_advance)
+            parser = PartialJsonParser()
+            last_rev = 0
+            emitted = 0
+            last_snap: object = None
+            for chunk in chunks:
+                snap = parser.feed(chunk)
+                if snap is not None and parser.revision != last_rev:
+                    last_rev = parser.revision
+                    emitted += 1
+                    last_snap = snap
+            return (
+                emitted,
+                scanned_chars,
+                len(payload),
+                last_snap,
+            )
+
+        emitted_20kb, scanned_20kb, len_20kb, snap_20kb = _run(300)
+        emitted_40kb, scanned_40kb, len_40kb, snap_40kb = _run(600)
+
+        assert emitted_20kb > 2000
+        assert emitted_40kb > 4000
+        assert isinstance(snap_20kb, dict) and len(snap_20kb["items"]) == 300
+        assert isinstance(snap_40kb, dict) and len(snap_40kb["items"]) == 600
+        # Each character must be scanned at most once (O(N), never quadratic rescans).
+        assert scanned_20kb <= len_20kb
+        assert scanned_40kb <= len_40kb
