@@ -10,7 +10,11 @@ from typing import TYPE_CHECKING, Any
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
 from executionkit.engine.convergence import ConvergenceDetector
-from executionkit.engine.messages import assistant_message, user_message
+from executionkit.engine.messages import (
+    assistant_message,
+    prompt_messages,
+    user_message,
+)
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.patterns._checkpoint import build_refine_checkpoint_state
 from executionkit.patterns.base import (
@@ -232,6 +236,7 @@ async def refine_loop(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     on_checkpoint: CheckpointCallback | None = None,
+    system_prompt: str | None = None,
 ) -> PatternResult[str]:
     """Iteratively refine an LLM response until convergence or budget exhaustion.
 
@@ -263,6 +268,9 @@ async def refine_loop(
             JSON-serializable dict with keys ``iteration``, ``current_text``,
             ``current_score``, and ``cost``. May be sync or async; exceptions are
             logged and swallowed so a failing checkpoint never aborts the loop.
+        system_prompt: Optional system instruction prepended to the initial
+            generation and every refinement iteration. Not sent to the default
+            LLM evaluator. ``None`` or ``""`` omits the system message.
 
     Returns:
         A :class:`PatternResult` whose ``value`` is the best response seen,
@@ -310,8 +318,7 @@ async def refine_loop(
     )
 
     # Step 1: Generate initial response
-    initial_user_message = user_message(prompt)
-    initial_messages: list[dict[str, Any]] = [initial_user_message]
+    initial_messages: list[dict[str, Any]] = prompt_messages(prompt, system_prompt)
     initial_response = await checked_complete(
         provider,
         initial_messages,
@@ -347,7 +354,7 @@ async def refine_loop(
             iterations = iteration
 
             refinement_messages: list[dict[str, Any]] = [
-                initial_user_message,
+                *initial_messages,
                 assistant_message(best_text),
                 user_message(
                     f"The previous response scored {best_score:.2f} out of 1.0. "

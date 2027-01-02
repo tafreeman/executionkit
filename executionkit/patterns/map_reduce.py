@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from executionkit._constants import DEFAULT_MAX_CONCURRENCY, DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
-from executionkit.engine.messages import user_message
+from executionkit.engine.messages import prompt_messages
 from executionkit.engine.parallel import gather_strict, raise_pattern_error
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.patterns.base import checked_complete, report_usage_on_error
@@ -91,6 +91,9 @@ async def map_reduce(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: bool = False,
+    system_prompt: str | None = None,
+    map_system_prompt: str | None = None,
+    reduce_system_prompt: str | None = None,
 ) -> PatternResult[str]:
     """Fan-out completions over *inputs* concurrently, then reduce.
 
@@ -118,6 +121,16 @@ async def map_reduce(
         max_cost: Optional token/call budget shared across all calls.
         retry: Optional retry configuration per call.
         trace: Optional structured trace callback.
+        system_prompt: Optional system instruction applied to both map and
+            reduce phases unless overridden by ``map_system_prompt`` or
+            ``reduce_system_prompt``. ``None`` or ``""`` omits the system
+            message.
+        map_system_prompt: Optional system instruction override for the map
+            phase. Takes precedence over ``system_prompt`` (pass ``""`` to
+            suppress ``system_prompt`` during mapping).
+        reduce_system_prompt: Optional system instruction override for the
+            reduce phase. Takes precedence over ``system_prompt`` (pass ``""``
+            to suppress ``system_prompt`` during reduction).
 
     Returns:
         A :class:`~executionkit.types.PatternResult` whose ``value`` is
@@ -153,6 +166,13 @@ async def map_reduce(
 
     tracker = CostTracker()
 
+    effective_map_system = (
+        system_prompt if map_system_prompt is None else map_system_prompt
+    )
+    effective_reduce_system = (
+        system_prompt if reduce_system_prompt is None else reduce_system_prompt
+    )
+
     # -----------------------------------------------------------------
     # Map phase
     # -----------------------------------------------------------------
@@ -165,7 +185,10 @@ async def map_reduce(
         map_coros = [
             checked_complete(
                 provider,
-                [user_message(_build_map_prompt(map_prompt_template, item))],
+                prompt_messages(
+                    _build_map_prompt(map_prompt_template, item),
+                    effective_map_system,
+                ),
                 tracker,
                 budget=max_cost,
                 retry=retry,
@@ -191,7 +214,7 @@ async def map_reduce(
     reduce_prompt = _build_reduce_prompt(reduce_prompt_template, mapped_outputs)
     reduce_response = await checked_complete(
         provider,
-        [user_message(reduce_prompt)],
+        prompt_messages(reduce_prompt, effective_reduce_system),
         tracker,
         budget=max_cost,
         retry=retry,

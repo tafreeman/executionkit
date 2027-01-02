@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, overload
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.compose import pipe
 from executionkit.cost import CostTracker
-from executionkit.engine.messages import user_message
+from executionkit.engine.messages import prompt_messages, user_message
 from executionkit.errors import ExecutionKitError, error_cost
 from executionkit.patterns.base import checked_stream
 from executionkit.patterns.consensus import consensus
@@ -53,6 +53,9 @@ class Kit:
 
     Args:
         provider: The LLM provider to use for all calls.
+        system_prompt: Optional default system instruction applied to all
+            pattern methods on this Kit unless overridden per call (pass
+            ``system_prompt=""`` on a call to suppress the Kit default).
         track_cost: When ``True`` (default), accumulate usage in an internal
             :class:`~executionkit.cost.CostTracker`.  Set to ``False`` to
             disable tracking (e.g. in hot paths or tests).
@@ -73,14 +76,27 @@ class Kit:
         self,
         provider: LLMProvider,
         *,
+        system_prompt: str | None = None,
         track_cost: bool = True,
         messages: Sequence[dict[str, Any]] | None = None,
         rate_limiter: TokenBucket | None = None,
     ) -> None:
         self.provider = provider
+        self.system_prompt: str | None = system_prompt
         self._tracker: CostTracker | None = CostTracker() if track_cost else None
         self.messages: list[dict[str, Any]] = list(messages) if messages else []
         self._rate_limiter = rate_limiter
+
+    def _resolve_system_prompt(self, system_prompt: str | None) -> str | None:
+        """Return *system_prompt* when set, else fall back to ``self.system_prompt``."""
+        return self.system_prompt if system_prompt is None else system_prompt
+
+    def _with_system_prompt(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Return *kwargs* with this Kit's default ``system_prompt`` applied."""
+        resolved = self._resolve_system_prompt(kwargs.get("system_prompt"))
+        if resolved is None:
+            return kwargs
+        return {**kwargs, "system_prompt": resolved}
 
     @property
     def usage(self) -> TokenUsage:
@@ -126,14 +142,18 @@ class Kit:
 
         All keyword arguments are forwarded unchanged to :func:`consensus`.
         """
-        return await self._run_tracked(consensus(self.provider, prompt, **kwargs))
+        return await self._run_tracked(
+            consensus(self.provider, prompt, **self._with_system_prompt(kwargs))
+        )
 
     async def refine(self, prompt: UserPrompt, **kwargs: Any) -> PatternResult[str]:
         """Run the :func:`~executionkit.patterns.refine_loop.refine_loop` pattern.
 
         All keyword arguments are forwarded unchanged to :func:`refine_loop`.
         """
-        return await self._run_tracked(refine_loop(self.provider, prompt, **kwargs))
+        return await self._run_tracked(
+            refine_loop(self.provider, prompt, **self._with_system_prompt(kwargs))
+        )
 
     @overload
     async def react(
@@ -215,7 +235,7 @@ class Kit:
         # cast is safe here because mypy cannot narrow through the helper.
         tool_provider = cast("ToolCallingProvider", provider)
         return await self._run_tracked(
-            react_loop(tool_provider, prompt, tools, **kwargs)
+            react_loop(tool_provider, prompt, tools, **self._with_system_prompt(kwargs))
         )
 
     @overload
@@ -311,7 +331,12 @@ class Kit:
         # succeeds, so a failed turn does not leave a dangling user message.
         history = [*self.messages, user_message(user_text)]
         result = await self._run_tracked(
-            react_loop(tool_provider, tools=tools, messages=history, **kwargs)
+            react_loop(
+                tool_provider,
+                tools=tools,
+                messages=history,
+                **self._with_system_prompt(kwargs),
+            )
         )
         transcript = result.metadata.get("messages")
         self.messages = list(transcript) if transcript is not None else history
@@ -391,7 +416,9 @@ class Kit:
                     "(a partial stream cannot be replayed)."
                 )
             return await self.stream_structured(prompt, **stream_kwargs)
-        return await self._run_tracked(structured(self.provider, prompt, **kwargs))
+        return await self._run_tracked(
+            structured(self.provider, prompt, **self._with_system_prompt(kwargs))
+        )
 
     def _fold_event_stream(
         self, result: StreamingPatternResult
@@ -438,6 +465,7 @@ class Kit:
         max_tokens: int | None = 4096,
         max_cost: TokenUsage | None = None,
         trace: TraceCallback | None = None,
+        system_prompt: str | None = None,
     ) -> StreamingPatternResult:
         """Stream partial structured snapshots and a strictly validated final value.
 
@@ -468,6 +496,7 @@ class Kit:
             max_tokens=max_tokens,
             max_cost=max_cost,
             trace=trace,
+            system_prompt=self._resolve_system_prompt(system_prompt),
         )
         return self._fold_event_stream(result)
 
@@ -480,7 +509,9 @@ class Kit:
         ``map_prompt_template`` and ``reduce_prompt_template`` are required
         keyword arguments.
         """
-        return await self._run_tracked(map_reduce(self.provider, inputs, **kwargs))
+        return await self._run_tracked(
+            map_reduce(self.provider, inputs, **self._with_system_prompt(kwargs))
+        )
 
     async def pipe(
         self, prompt: str, *steps: Callable[..., Any], **kwargs: Any
@@ -489,7 +520,9 @@ class Kit:
 
         All keyword arguments are forwarded unchanged to :func:`pipe`.
         """
-        return await self._run_tracked(pipe(self.provider, prompt, *steps, **kwargs))
+        return await self._run_tracked(
+            pipe(self.provider, prompt, *steps, **self._with_system_prompt(kwargs))
+        )
 
     async def stream_consensus(
         self,
@@ -499,6 +532,7 @@ class Kit:
         max_tokens: int | None = DEFAULT_MAX_TOKENS,
         max_cost: TokenUsage | None = None,
         trace: TraceCallback | None = None,
+        system_prompt: str | None = None,
     ) -> StreamingPatternResult:
         """Stream a single live completion of *prompt*.
 
@@ -519,6 +553,7 @@ class Kit:
             max_tokens=max_tokens,
             max_cost=max_cost,
             trace=trace,
+            system_prompt=self._resolve_system_prompt(system_prompt),
         )
 
     async def stream_react_loop(
@@ -536,6 +571,7 @@ class Kit:
         response_format: Mapping[str, Any] | Literal[False] | None = None,
         validator: Callable[[Any], str | None | bool] | None = None,
         max_output_retries: int = 3,
+        system_prompt: str | None = None,
         **kwargs: Any,
     ) -> StreamingPatternResult:
         """Stream a multi-round ReAct loop with live tool and structured events.
@@ -592,6 +628,7 @@ class Kit:
             response_format=response_format,
             validator=validator,
             max_output_retries=max_output_retries,
+            system_prompt=self._resolve_system_prompt(system_prompt),
             **kwargs,
         )
         return self._fold_event_stream(result)
@@ -604,6 +641,7 @@ class Kit:
         max_tokens: int | None,
         max_cost: TokenUsage | None,
         trace: TraceCallback | None,
+        system_prompt: str | None = None,
     ) -> StreamingPatternResult:
         """Stream one budget-checked generation, folding cost into Kit usage."""
         provider = self.provider
@@ -617,7 +655,7 @@ class Kit:
         local = CostTracker()
         result = await checked_stream(
             provider,
-            [user_message(prompt)],
+            prompt_messages(prompt, system_prompt),
             local,
             max_cost,
             None,
