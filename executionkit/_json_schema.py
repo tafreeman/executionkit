@@ -7,10 +7,12 @@ surfaces stay aligned while keeping ExecutionKit dependency-free (ADR-004).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import enum
 import json
 import types
+import weakref
 from collections.abc import Mapping, Sequence
 from typing import (
     Annotated,
@@ -36,6 +38,7 @@ class _SchemaCompilerOptions:
     allow_mapping: bool = False
     allow_any_items: bool = False
     emit_defaults: bool = False
+    cache_object_meta: bool = False
     error_context: str = "schema"
     supported_types_summary: str = (
         "str, int, float, bool, None, Literal, Enum, "
@@ -111,12 +114,27 @@ def _enum_schema(values: Sequence[Any]) -> dict[str, Any]:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class _DataclassFieldMeta:
+    """Precomputed ``init=True`` field metadata for a dataclass."""
+
+    name: str
+    has_default: bool
+    default: Any = dataclasses.MISSING
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _ObjectMeta:
     """Precomputed field hints and key sets for a dataclass or TypedDict."""
 
     hints: Mapping[str, Any]
     allowed_keys: frozenset[str]
     required_keys: frozenset[str] = frozenset()
+    init_fields: tuple[_DataclassFieldMeta, ...] = ()
+
+
+_OBJECT_META_CACHE: weakref.WeakKeyDictionary[type[Any], _ObjectMeta] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def _resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
@@ -130,8 +148,27 @@ def _resolve_type_hints(cls: type[Any]) -> dict[str, Any]:
 
 
 def _resolve_object_meta(cls: type[Any]) -> _ObjectMeta:
-    """Resolve and package hints and key sets for a dataclass or TypedDict."""
+    """Resolve and package immutable hints and key sets for a dataclass or TypedDict."""
     hints = _resolve_type_hints(cls)
+    if _is_dataclass_type(cls):
+        init_fields = tuple(
+            _DataclassFieldMeta(
+                name=dc_field.name,
+                has_default=(
+                    dc_field.default is not dataclasses.MISSING
+                    or dc_field.default_factory is not dataclasses.MISSING
+                ),
+                default=dc_field.default,
+            )
+            for dc_field in dataclasses.fields(cls)
+            if dc_field.init
+        )
+        return _ObjectMeta(
+            hints=types.MappingProxyType(hints),
+            allowed_keys=frozenset(f.name for f in init_fields),
+            required_keys=frozenset(f.name for f in init_fields if not f.has_default),
+            init_fields=init_fields,
+        )
     required_keys = (
         _typeddict_required_keys(cls, hints) if is_typeddict(cls) else frozenset()
     )
@@ -140,6 +177,20 @@ def _resolve_object_meta(cls: type[Any]) -> _ObjectMeta:
         allowed_keys=frozenset(hints),
         required_keys=required_keys,
     )
+
+
+def _get_cached_object_meta(cls: type[Any]) -> _ObjectMeta:
+    """Return cached immutable reflection metadata for *cls*, computing on miss."""
+    try:
+        cached = _OBJECT_META_CACHE.get(cls)
+    except TypeError:
+        cached = None
+    if cached is not None:
+        return cached
+    meta = _resolve_object_meta(cls)
+    with contextlib.suppress(TypeError):
+        _OBJECT_META_CACHE[cls] = meta
+    return meta
 
 
 def _json_serializable_default(value: Any) -> tuple[bool, Any]:
@@ -299,26 +350,19 @@ def _dataclass_to_json_schema(
         )
     next_seen = seen | {cls}
     meta = object_meta.get(cls) if object_meta is not None else None
-    hints: Mapping[str, Any]
     if meta is None:
-        resolved_hints = _resolve_type_hints(cls)
+        meta = (
+            _get_cached_object_meta(cls)
+            if options.cache_object_meta
+            else _resolve_object_meta(cls)
+        )
         if object_meta is not None:
-            meta = _ObjectMeta(
-                hints=types.MappingProxyType(resolved_hints),
-                allowed_keys=frozenset(resolved_hints),
-            )
             object_meta[cls] = meta
-            hints = meta.hints
-        else:
-            hints = resolved_hints
-    else:
-        hints = meta.hints
+    hints = meta.hints
     properties: dict[str, Any] = {}
     required: list[str] = []
 
-    for dc_field in dataclasses.fields(cls):
-        if not dc_field.init:
-            continue
+    for dc_field in meta.init_fields:
         if dc_field.name not in hints:
             raise TypeError(
                 f"Dataclass {cls.__name__!r} field {dc_field.name!r} "
@@ -330,11 +374,7 @@ def _dataclass_to_json_schema(
             options=options,
             object_meta=object_meta,
         )
-        has_default = (
-            dc_field.default is not dataclasses.MISSING
-            or dc_field.default_factory is not dataclasses.MISSING
-        )
-        if options.strict or not has_default:
+        if options.strict or not dc_field.has_default:
             required.append(dc_field.name)
         if options.emit_defaults and dc_field.default is not dataclasses.MISSING:
             ok, default_val = _json_serializable_default(dc_field.default)
@@ -381,23 +421,16 @@ def _typeddict_to_json_schema(
         )
     next_seen = seen | {cls}
     meta = object_meta.get(cls) if object_meta is not None else None
-    hints: Mapping[str, Any]
     if meta is None:
-        resolved_hints = _resolve_type_hints(cls)
-        required_keys = _typeddict_required_keys(cls, resolved_hints)
+        meta = (
+            _get_cached_object_meta(cls)
+            if options.cache_object_meta
+            else _resolve_object_meta(cls)
+        )
         if object_meta is not None:
-            meta = _ObjectMeta(
-                hints=types.MappingProxyType(resolved_hints),
-                allowed_keys=frozenset(resolved_hints),
-                required_keys=required_keys,
-            )
             object_meta[cls] = meta
-            hints = meta.hints
-        else:
-            hints = resolved_hints
-    else:
-        hints = meta.hints
-        required_keys = meta.required_keys
+    hints = meta.hints
+    required_keys = meta.required_keys
     properties: dict[str, Any] = {}
     required: list[str] = []
 
