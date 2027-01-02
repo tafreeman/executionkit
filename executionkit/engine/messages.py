@@ -58,6 +58,20 @@ def user_message(content: UserPrompt) -> dict[str, Any]:
     return {"role": "user", "content": serialize_content(content)}
 
 
+def prompt_messages(
+    prompt: UserPrompt, system_prompt: str | None = None
+) -> list[dict[str, Any]]:
+    """Build initial chat messages with an optional leading system message.
+
+    Returns ``[system_message(system_prompt), user_message(prompt)]`` when
+    *system_prompt* is non-empty, or ``[user_message(prompt)]`` when
+    *system_prompt* is ``None`` or empty.
+    """
+    if system_prompt:
+        return [system_message(system_prompt), user_message(prompt)]
+    return [user_message(prompt)]
+
+
 def assistant_message(content: str) -> dict[str, Any]:
     """Return an OpenAI-compatible assistant role message dict."""
     return {"role": "assistant", "content": content}

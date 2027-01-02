@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from executionkit._constants import DEFAULT_MAX_TOKENS
 from executionkit.cost import CostTracker
-from executionkit.engine.messages import user_message
+from executionkit.engine.messages import prompt_messages
 from executionkit.engine.parallel import gather_strict, raise_pattern_error
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.engine.voting import tally_votes
@@ -40,6 +40,7 @@ async def consensus(
     # Shared across concurrent samples and forwarded by pipe().
     max_cost: TokenUsage | None = None,
     trace: TraceCallback | None = None,
+    system_prompt: str | None = None,
 ) -> PatternResult[str]:
     """Run parallel LLM samples and aggregate via voting.
 
@@ -60,6 +61,8 @@ async def consensus(
         max_cost: Optional token/call budget. Passed to each individual
             ``checked_complete`` call. ``None`` means unlimited.
         trace: Optional structured trace callback.
+        system_prompt: Optional system instruction prepended ahead of the user
+            prompt for every sample. ``None`` or ``""`` omits the system message.
 
     Returns:
         A :class:`PatternResult` whose ``value`` is the winning response,
@@ -87,7 +90,7 @@ async def consensus(
         strategy = VotingStrategy(strategy)
 
     tracker = CostTracker()
-    messages: list[dict[str, Any]] = [user_message(prompt)]
+    messages: list[dict[str, Any]] = prompt_messages(prompt, system_prompt)
 
     coros = [
         checked_complete(

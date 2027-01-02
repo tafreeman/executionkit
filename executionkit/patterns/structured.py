@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from executionkit.cost import CostTracker
 from executionkit.engine.json_extraction import extract_json
-from executionkit.engine.messages import assistant_message, user_message
+from executionkit.engine.messages import (
+    assistant_message,
+    prompt_messages,
+    system_message,
+    user_message,
+)
 from executionkit.engine.partial_json import PartialJsonParser
 from executionkit.engine.retry import RetryConfig  # noqa: TC001
 from executionkit.errors import PatternError
@@ -74,10 +79,14 @@ def _repair_messages(
     initial_message: dict[str, Any],
     last_error: str,
     latest_text: str,
+    *,
+    system_prompt: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build the request that asks the model to correct its last response."""
+    prefix = [system_message(system_prompt)] if system_prompt else []
     if isinstance(prompt, str):
         return [
+            *prefix,
             user_message(
                 "The previous response was not valid structured output.\n"
                 f"Error: {last_error}\n\n"
@@ -86,9 +95,10 @@ def _repair_messages(
                 "Previous response:\n"
                 f"{latest_text}\n\n"
                 "Return a corrected JSON object or array only."
-            )
+            ),
         ]
     return [
+        *prefix,
         initial_message,
         assistant_message(latest_text),
         user_message(
@@ -113,6 +123,7 @@ async def stream_structured(
     max_tokens: int | None = 4096,
     max_cost: TokenUsage | None = None,
     trace: TraceCallback | None = None,
+    system_prompt: str | None = None,
 ) -> StreamingPatternResult:
     """Stream partial structured snapshots and a strictly validated final value.
 
@@ -163,10 +174,11 @@ async def stream_structured(
     if resolved.response_format is not None:
         call_kwargs["response_format"] = resolved.response_format
 
-    initial_message = user_message(_json_prompt(prompt))
+    initial_messages = prompt_messages(_json_prompt(prompt), system_prompt)
+    initial_message = initial_messages[-1]
 
     async def _event_stream() -> AsyncIterator[StreamEvent]:
-        messages = [initial_message]
+        messages = list(initial_messages)
         last_error = "Structured output could not be produced."
 
         for attempt_idx in range(max_retries + 1):
@@ -265,7 +277,11 @@ async def stream_structured(
                 break
 
             messages = _repair_messages(
-                prompt, initial_message, last_error, latest_text
+                prompt,
+                initial_message,
+                last_error,
+                latest_text,
+                system_prompt=system_prompt,
             )
 
         raise PatternError(
@@ -298,6 +314,7 @@ async def structured(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: Literal[True],
+    system_prompt: str | None = None,
 ) -> StreamingPatternResult: ...
 
 
@@ -318,6 +335,7 @@ async def structured(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: Literal[False] = False,
+    system_prompt: str | None = None,
 ) -> PatternResult[_T]: ...
 
 
@@ -338,6 +356,7 @@ async def structured(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: Literal[False] = False,
+    system_prompt: str | None = None,
 ) -> PatternResult[StructuredValue]: ...
 
 
@@ -358,6 +377,7 @@ async def structured(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: bool,
+    system_prompt: str | None = None,
 ) -> PatternResult[Any] | StreamingPatternResult: ...
 
 
@@ -377,6 +397,7 @@ async def structured(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: bool = False,
+    system_prompt: str | None = None,
 ) -> PatternResult[Any] | StreamingPatternResult:
     """Request structured JSON output, validate it, and optionally repair failures.
 
@@ -423,6 +444,7 @@ async def structured(
             max_tokens=max_tokens,
             max_cost=max_cost,
             trace=trace,
+            system_prompt=system_prompt,
         )
     if max_retries < 0:
         raise ValueError(f"max_retries must be >= 0, got {max_retries}")
@@ -452,10 +474,11 @@ async def structured(
     if resolved.response_format is not None:
         call_kwargs["response_format"] = resolved.response_format
 
-    initial_message = user_message(_json_prompt(prompt))
+    initial_messages = prompt_messages(_json_prompt(prompt), system_prompt)
+    initial_message = initial_messages[-1]
     response = await checked_complete(
         provider,
-        [initial_message],
+        initial_messages,
         tracker,
         max_cost,
         retry,
@@ -497,7 +520,13 @@ async def structured(
         metadata["repair_attempts"] += 1
         repair_response = await checked_complete(
             provider,
-            _repair_messages(prompt, initial_message, last_error, latest_text),
+            _repair_messages(
+                prompt,
+                initial_message,
+                last_error,
+                latest_text,
+                system_prompt=system_prompt,
+            ),
             tracker,
             max_cost,
             retry,

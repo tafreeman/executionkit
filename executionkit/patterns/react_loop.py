@@ -14,6 +14,7 @@ from executionkit.engine.json_extraction import extract_json
 from executionkit.engine.messages import (
     assistant_message,
     assistant_tool_calls_message,
+    prompt_messages,
     system_message,
     user_message,
 )
@@ -131,14 +132,33 @@ def _validate_tool_args(
     )
 
 
-def _message_blocks(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+def _pinned_prefix_len(messages: list[dict[str, Any]]) -> int:
+    """Return the count of leading pinned messages.
+
+    Pins any leading ``system`` messages alongside the first non-system message
+    (typically the original user prompt) so trimming and summarization never
+    drop system instructions or the initial task.
+    """
+    if not messages:
+        return 0
+    idx = 0
+    while idx < len(messages) and messages[idx].get("role") == "system":
+        idx += 1
+    if idx < len(messages):
+        idx += 1
+    return idx
+
+
+def _message_blocks(
+    messages: list[dict[str, Any]], *, start_index: int = 1
+) -> list[list[dict[str, Any]]]:
     """Group conversation history into trim-safe blocks.
 
     Assistant tool-call messages and their following tool results are kept in
     the same block so history trimming never splits a request/result pair.
     """
     blocks: list[list[dict[str, Any]]] = []
-    message_index = 1
+    message_index = start_index
     while message_index < len(messages):
         message = messages[message_index]
         if message.get("role") == "assistant" and message.get("tool_calls"):
@@ -160,10 +180,11 @@ def _message_blocks(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]
 def _trim_messages(
     messages: list[dict[str, Any]], max_messages: int
 ) -> list[dict[str, Any]]:
-    """Keep messages[0] and the most recent (max_messages - 1) entries.
+    """Keep the pinned prefix and the most recent tail within *max_messages*.
 
-    Always preserves the first message (the original user prompt).
-    Returns a new list; does not mutate the input.
+    Always preserves leading ``system`` messages alongside the first non-system
+    message (the original user prompt), subject to the ``max_messages`` cap.
+    Returns a new list when trimming occurs; does not mutate the input.
 
     Args:
         messages: The full conversation history.
@@ -175,15 +196,19 @@ def _trim_messages(
     """
     if max_messages < 1:
         raise ValueError(f"max_messages must be >= 1, got {max_messages}")
-    if max_messages == 1:
-        return [messages[0]] if messages else []
+    if not messages:
+        return []
     if len(messages) <= max_messages:
         return messages
 
-    remaining = max_messages - 1
+    pinned_len = _pinned_prefix_len(messages)
+    if max_messages <= pinned_len:
+        return messages[:max_messages]
+
+    remaining = max_messages - pinned_len
     selected_blocks: list[list[dict[str, Any]]] = []
     used = 0
-    for block in reversed(_message_blocks(messages)):
+    for block in reversed(_message_blocks(messages, start_index=pinned_len)):
         block_len = len(block)
         if used + block_len > remaining:
             break
@@ -191,7 +216,7 @@ def _trim_messages(
         used += block_len
 
     tail = list(chain.from_iterable(reversed(selected_blocks)))
-    return [messages[0], *tail]
+    return [*messages[:pinned_len], *tail]
 
 
 def _split_summary_result(
@@ -230,20 +255,21 @@ async def _summarize_trimmed_window(
     *history* and the caller's *active_messages* are not mutated — a fresh list
     is returned.
     """
-    kept_tail_len = len(active_messages) - 1
+    pinned_len = min(_pinned_prefix_len(history), len(active_messages))
+    kept_tail_len = len(active_messages) - pinned_len
     boundary = len(history) - kept_tail_len
     summary_text = summary_cache.get(boundary)
     if summary_text is None:
-        dropped = history[1:boundary]
+        dropped = history[pinned_len:boundary]
         with add_usage_on_error(tracker):
             result = await summarizer(dropped)
         summary_text, reported_usage = _split_summary_result(result)
         tracker.add_usage(reported_usage)
         summary_cache[boundary] = summary_text
     return [
-        active_messages[0],
+        *active_messages[:pinned_len],
         system_message(_SUMMARY_PREFIX + summary_text),
-        *active_messages[1:],
+        *active_messages[pinned_len:],
     ]
 
 
@@ -316,22 +342,32 @@ def _validate_react_loop_args(
 
 
 def _seed_messages(
-    prompt: UserPrompt | None, messages: Sequence[dict[str, Any]] | None
+    prompt: UserPrompt | None,
+    messages: Sequence[dict[str, Any]] | None,
+    system_prompt: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return the initial conversation list from *prompt* xor *messages*.
 
     Exactly one of *prompt* / *messages* must be supplied. The result is always
     a fresh ``list`` copy, so a caller's *messages* are never mutated by the loop.
+    When *system_prompt* is non-empty, a leading ``system`` message is prepended
+    unless *messages* already begins with the same system message.
     """
     if prompt is not None and messages is not None:
         raise ValueError("react_loop() accepts prompt or messages, not both")
     if messages is not None:
         if not messages:
             raise ValueError("react_loop() messages must be non-empty")
-        return list(messages)
+        seeded = list(messages)
+        if system_prompt:
+            first = seeded[0]
+            if first.get("role") == "system" and first.get("content") == system_prompt:
+                return seeded
+            return [system_message(system_prompt), *seeded]
+        return seeded
     if prompt is None:
         raise ValueError("react_loop() requires either prompt or messages")
-    return [user_message(prompt)]
+    return prompt_messages(prompt, system_prompt)
 
 
 def _validate_tool_deps(tools: Sequence[Tool], deps: Any) -> None:
@@ -353,6 +389,8 @@ def _init_react_loop_state(
     messages: Sequence[dict[str, Any]] | None,
     tools: Sequence[Tool],
     deps: Any,
+    *,
+    system_prompt: str | None = None,
     **extra_metadata: Any,
 ) -> tuple[
     CostTracker,
@@ -377,7 +415,7 @@ def _init_react_loop_state(
     tool_schemas = [tool.to_schema() for tool in tools]
     tool_lookup = _build_tool_lookup(tools)
     _validate_tool_deps(tools, deps)
-    history = _seed_messages(prompt, messages)
+    history = _seed_messages(prompt, messages, system_prompt)
     return CostTracker(), metadata, tool_schemas, tool_lookup, history, {}
 
 
@@ -535,6 +573,7 @@ async def react_loop(
     validator: Callable[[_T], str | None | bool] | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
     deps: Any = ...,
+    system_prompt: str | None = None,
 ) -> PatternResult[_T]: ...
 
 
@@ -566,6 +605,7 @@ async def react_loop(
     validator: StructuredValidator | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
     deps: Any = ...,
+    system_prompt: str | None = None,
 ) -> PatternResult[StructuredValue]: ...
 
 
@@ -597,6 +637,7 @@ async def react_loop(
     validator: StructuredValidator,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
     deps: Any = ...,
+    system_prompt: str | None = None,
 ) -> PatternResult[StructuredValue]: ...
 
 
@@ -628,6 +669,7 @@ async def react_loop(
     validator: None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
     deps: Any = ...,
+    system_prompt: str | None = None,
 ) -> PatternResult[str]: ...
 
 
@@ -658,6 +700,7 @@ async def react_loop(
     validator: Callable[[Any], str | None | bool] | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
     deps: Any = _UNSET_DEPS,
+    system_prompt: str | None = None,
 ) -> PatternResult[Any]:
     """Execute a think-act-observe tool-calling loop.
 
@@ -816,6 +859,7 @@ async def react_loop(
             messages,
             tools,
             deps,
+            system_prompt=system_prompt,
             output_repair_attempts=0,
             schema_name=resolved.schema_name,
             response_format_sent=resolved.response_format is not None,
@@ -953,6 +997,7 @@ async def stream_react_loop(
     validator: Callable[[Any], str | None | bool] | None = None,
     max_output_retries: int = _DEFAULT_MAX_OUTPUT_RETRIES,
     deps: Any = _UNSET_DEPS,
+    system_prompt: str | None = None,
 ) -> StreamingPatternResult:
     """Stream a multi-round think-act-observe tool-calling loop.
 
@@ -1011,6 +1056,7 @@ async def stream_react_loop(
             messages,
             tools,
             deps,
+            system_prompt=system_prompt,
             streaming=True,
             output_repair_attempts=0,
             schema_name=resolved.schema_name,

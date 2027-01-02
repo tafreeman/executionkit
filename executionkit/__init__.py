@@ -341,6 +341,7 @@ def structured_sync(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: bool = False,
+    system_prompt: str | None = None,
 ) -> PatternResult[_T]: ...
 
 
@@ -361,6 +362,7 @@ def structured_sync(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: bool = False,
+    system_prompt: str | None = None,
 ) -> PatternResult[StructuredValue]: ...
 
 
@@ -380,6 +382,7 @@ def structured_sync(
     retry: RetryConfig | None = None,
     trace: TraceCallback | None = None,
     stream: bool = False,
+    system_prompt: str | None = None,
 ) -> PatternResult[Any]:
     """Synchronous wrapper for :func:`structured`."""
     if stream:
@@ -405,6 +408,7 @@ def structured_sync(
                 retry=retry,
                 trace=trace,
                 stream=False,
+                system_prompt=system_prompt,
             )
         ),
     )
